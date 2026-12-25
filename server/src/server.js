@@ -1,0 +1,50 @@
+import http from "node:http";
+import { createApp } from "./app.js";
+import { connectDb, disconnectDb } from "./config/db.js";
+import { loadEnv } from "./config/env.js";
+import { seedAdmin } from "./config/seedAdmin.js";
+import { Ball } from "./models/Ball.js";
+import { User } from "./models/User.js";
+import { MatchSimulator } from "./simulator/matchSimulator.js";
+import { attachWebSocketServer } from "./ws/wsServer.js";
+
+async function startServer() {
+  const env = loadEnv();
+
+  await connectDb(env.MONGODB_URI);
+  await Promise.all([User.init(), Ball.init()]);
+  await seedAdmin({
+    adminEmail: env.ADMIN_EMAIL,
+    adminPassword: env.ADMIN_PASSWORD,
+  });
+
+  const simulator = new MatchSimulator();
+  await simulator.init();
+
+  const app = createApp({ jwtSecret: env.JWT_SECRET, simulator });
+  const server = http.createServer(app);
+  const wsHub = attachWebSocketServer({ server, simulator });
+
+  server.listen(env.PORT, () => {
+    console.log(`Krikbuzz Live server listening on port ${env.PORT}`);
+    simulator.start();
+  });
+
+  const shutdown = async () => {
+    simulator.stop();
+    await wsHub.close();
+    server.close(async () => {
+      await disconnectDb();
+      process.exit(0);
+    });
+  };
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+startServer().catch(async (error) => {
+  console.error("Failed to start server:", error.message);
+  await disconnectDb();
+  process.exit(1);
+});

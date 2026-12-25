@@ -1,0 +1,60 @@
+import mongoose from "mongoose";
+import { connectDb, disconnectDb, extractDbName } from "../src/config/db.js";
+import { loadEnv } from "../src/config/env.js";
+import { Ball } from "../src/models/Ball.js";
+import { User } from "../src/models/User.js";
+
+const DEFAULT_TEST_DB_NAME = "krikbuzz_live_test";
+
+function resolveTestDbConfig() {
+  const env = loadEnv();
+  const primaryDbName = extractDbName(env.MONGODB_URI);
+
+  const testUri = process.env.TEST_MONGODB_URI || env.MONGODB_URI;
+  const testDbName = process.env.TEST_MONGODB_URI
+    ? extractDbName(process.env.TEST_MONGODB_URI)
+    : process.env.TEST_DB_NAME || DEFAULT_TEST_DB_NAME;
+
+  const sameHost = (() => {
+    try {
+      return new URL(testUri).host === new URL(env.MONGODB_URI).host;
+    } catch {
+      return testUri === env.MONGODB_URI;
+    }
+  })();
+
+  if (sameHost && testDbName === primaryDbName) {
+    throw new Error(
+      `Refusing to run tests against the primary database ("${primaryDbName}"). Set TEST_MONGODB_URI or TEST_DB_NAME to a separate database.`
+    );
+  }
+
+  return {
+    env,
+    testUri,
+    testDbName,
+  };
+}
+
+export async function connectTestDb() {
+  const { env, testUri, testDbName } = resolveTestDbConfig();
+  await connectDb(testUri, { dbName: testDbName });
+  await Promise.all([User.init(), Ball.init()]);
+  return { env, testDbName: mongoose.connection.name };
+}
+
+export async function clearTestUsers() {
+  if (mongoose.connection.readyState === 1) {
+    await User.deleteMany({});
+  }
+}
+
+export async function clearTestBalls() {
+  if (mongoose.connection.readyState === 1) {
+    await Ball.deleteMany({});
+  }
+}
+
+export async function disconnectTestDb() {
+  await disconnectDb();
+}

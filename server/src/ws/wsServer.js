@@ -1,0 +1,288 @@
+import WebSocket, { WebSocketServer } from "ws";
+
+export const WS_PATH = "/ws";
+export const WS_CLOSE_BAD_REQUEST = 4400;
+export const WS_CLOSE_NOT_FOUND = 4404;
+export const WS_CLOSE_SLOW_CLIENT = 4408;
+export const DEFAULT_PING_INTERVAL_MS = 30_000;
+export const DEFAULT_MAX_BUFFERED_BYTES = 64 * 1024;
+export const DEFAULT_MAX_BUFFERED_BALLS = 500;
+
+function parseSinceParam(searchParams) {
+  const values = searchParams.getAll("since");
+  if (values.length === 0) {
+    return 0;
+  }
+  if (values.length > 1) {
+    return null;
+  }
+  const raw = values[0];
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    return null;
+  }
+  return parsed;
+}
+
+function parseMatchIdParam(searchParams) {
+  const values = searchParams.getAll("matchId");
+  if (values.length !== 1 || !values[0].trim()) {
+    return null;
+  }
+  return values[0].trim();
+}
+
+export function attachWebSocketServer({
+  server,
+  simulator,
+  pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
+  maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
+  maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
+  logger = console,
+}) {
+  const wss = new WebSocketServer({ noServer: true });
+  const clients = new Set();
+
+  function removeClient(client, { terminate = false, closeCode = null, closeReason = "" } = {}) {
+    if (!client.closed) {
+      client.closed = true;
+      client.buffer = [];
+      clients.delete(client);
+    }
+
+    try {
+      if (terminate) {
+        if (client.ws.readyState !== WebSocket.CLOSED) {
+          client.ws.terminate();
+        }
+      } else if (closeCode !== null && client.ws.readyState === WebSocket.OPEN) {
+        client.ws.close(closeCode, closeReason);
+      }
+    } catch {
+      // Never let a misbehaving socket break cleanup or other clients.
+    }
+  }
+
+  function sendPayload(client, payload, seq) {
+    if (client.closed || client.ws.readyState !== WebSocket.OPEN) {
+      removeClient(client);
+      return false;
+    }
+
+    if (client.ws.bufferedAmount > maxBufferedBytes) {
+      removeClient(client, {
+        terminate: true,
+        closeCode: WS_CLOSE_SLOW_CLIENT,
+        closeReason: "Client too slow",
+      });
+      return false;
+    }
+
+    try {
+      client.ws.send(payload);
+      client.lastSentSeq = seq;
+      return true;
+    } catch (error) {
+      logger.error("WebSocket send failed; dropping client:", error?.message || error);
+      removeClient(client, { terminate: true });
+      return false;
+    }
+  }
+
+  function handleBall(ball) {
+    if (clients.size === 0) {
+      return;
+    }
+
+    const payload = JSON.stringify(ball);
+
+    for (const client of Array.from(clients)) {
+      if (client.closed || client.matchId !== ball.matchId) {
+        continue;
+      }
+
+      if (!client.ready) {
+        if (client.buffer.length >= maxBufferedBalls) {
+          removeClient(client, { terminate: true });
+          continue;
+        }
+        client.buffer.push(ball);
+        continue;
+      }
+
+      if (ball.seq <= client.lastSentSeq) {
+        continue;
+      }
+
+      sendPayload(client, payload, ball.seq);
+    }
+  }
+
+  async function handleConnection(ws, req) {
+    let url;
+    try {
+      url = new URL(req.url || "/", "http://localhost");
+    } catch {
+      ws.close(WS_CLOSE_BAD_REQUEST, "Invalid connection URL");
+      return;
+    }
+
+    const matchId = parseMatchIdParam(url.searchParams);
+    if (!matchId) {
+      ws.close(WS_CLOSE_BAD_REQUEST, "Query parameter 'matchId' is required");
+      return;
+    }
+
+    const requestedSince = parseSinceParam(url.searchParams);
+    if (requestedSince === null) {
+      ws.close(WS_CLOSE_BAD_REQUEST, "Query parameter 'since' must be a non-negative integer");
+      return;
+    }
+
+    if (!simulator.hasMatch(matchId)) {
+      ws.close(WS_CLOSE_NOT_FOUND, "Match not found");
+      return;
+    }
+
+    const latestSeq = simulator.getMatchSummary()?.lastSeq ?? 0;
+    const effectiveSince = requestedSince > latestSeq ? latestSeq : requestedSince;
+
+    const client = {
+      ws,
+      matchId,
+      isAlive: true,
+      ready: false,
+      closed: false,
+      buffer: [],
+      lastSentSeq: effectiveSince,
+    };
+
+    // Register and start buffering live balls BEFORE querying the database.
+    clients.add(client);
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("close", () => {
+      removeClient(client);
+    });
+
+    ws.on("error", () => {
+      removeClient(client, { terminate: true });
+    });
+
+    try {
+      const history = await simulator.getBallsSince(matchId, effectiveSince);
+      if (client.closed || ws.readyState !== WebSocket.OPEN) {
+        removeClient(client);
+        return;
+      }
+
+      if (history === null) {
+        removeClient(client, { closeCode: WS_CLOSE_NOT_FOUND, closeReason: "Match not found" });
+        return;
+      }
+
+      for (const ball of history) {
+        if (client.closed) {
+          return;
+        }
+        if (ball.seq <= client.lastSentSeq) {
+          continue;
+        }
+        if (!sendPayload(client, JSON.stringify(ball), ball.seq)) {
+          return;
+        }
+      }
+
+      const buffered = client.buffer.sort((a, b) => a.seq - b.seq);
+      client.buffer = [];
+
+      for (const ball of buffered) {
+        if (client.closed) {
+          return;
+        }
+        if (ball.seq <= client.lastSentSeq) {
+          continue;
+        }
+        if (!sendPayload(client, JSON.stringify(ball), ball.seq)) {
+          return;
+        }
+      }
+
+      client.ready = true;
+    } catch (error) {
+      logger.error("WebSocket replay failed:", error?.message || error);
+      removeClient(client, { closeCode: 1011, closeReason: "Replay failed" });
+    }
+  }
+
+  function handleUpgrade(req, socket, head) {
+    let pathname;
+    try {
+      pathname = new URL(req.url || "/", "http://localhost").pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+
+    if (pathname !== WS_PATH) {
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
+  }
+
+  const pingTimer = setInterval(() => {
+    for (const client of Array.from(clients)) {
+      if (client.closed) {
+        continue;
+      }
+      if (!client.isAlive) {
+        removeClient(client, { terminate: true });
+        continue;
+      }
+      client.isAlive = false;
+      try {
+        client.ws.ping();
+      } catch {
+        removeClient(client, { terminate: true });
+      }
+    }
+  }, pingIntervalMs);
+
+  if (typeof pingTimer.unref === "function") {
+    pingTimer.unref();
+  }
+
+  wss.on("connection", handleConnection);
+  server.on("upgrade", handleUpgrade);
+  simulator.on("ball", handleBall);
+
+  function close() {
+    clearInterval(pingTimer);
+    server.off("upgrade", handleUpgrade);
+    simulator.off("ball", handleBall);
+
+    for (const client of Array.from(clients)) {
+      removeClient(client, { terminate: true });
+    }
+
+    return new Promise((resolve) => {
+      wss.close(() => resolve());
+    });
+  }
+
+  return {
+    wss,
+    close,
+    getClientCount: () => clients.size,
+  };
+}
