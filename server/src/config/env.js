@@ -42,6 +42,12 @@ const envSchema = z.object({
         .map((item) => item.trim().replace(/\/+$/, ""))
         .filter(Boolean)
     ),
+  LLM_API_KEY: z.string().optional(),
+  GROQ_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().optional(),
+  GROQ_MODEL: z.string().optional(),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
 });
 
 export function validateEnv(source = process.env) {

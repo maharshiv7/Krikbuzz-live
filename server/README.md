@@ -36,7 +36,9 @@ Tests automatically use a separate database (`krikbuzz_live_test` by default, or
 | `POST` | `/api/matches/:id/simulate` | Bearer (`admin`) | Bowls one ball immediately via the simulator queue |
 | `POST` | `/api/matches/:id/predictions` | Bearer | Predicts next over runs bucket (`0-5`, `6-10`, `11+`) |
 | `GET` | `/api/matches/:id/leaderboard` | Public | Returns ranked prediction points per fan for the match |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Replays stored balls (`seq > since`), then streams live balls & `"leaderboard"` updates |
+| `GET` | `/api/matches/:id/chat` | Public | Returns recent fan chat messages |
+| `POST` | `/api/matches/:id/chat` | Bearer | Posts moderated fan chat (5 msgs/10s limit, `422` if abusive) |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Replays stored balls (`seq > since`), then streams live balls, `"leaderboard"`, & `"chat"` |
 
 ## Load Test
 

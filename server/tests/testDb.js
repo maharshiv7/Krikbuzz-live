@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import { connectDb, disconnectDb, extractDbName } from "../src/config/db.js";
 import { loadEnv } from "../src/config/env.js";
 import { Ball } from "../src/models/Ball.js";
+import { ChatMessage } from "../src/models/ChatMessage.js";
+import { ChatRateLimit } from "../src/models/ChatRateLimit.js";
 import { Prediction } from "../src/models/Prediction.js";
 import { SimulatorLock } from "../src/models/SimulatorLock.js";
 import { User } from "../src/models/User.js";
@@ -54,6 +56,8 @@ export async function connectTestDb() {
     Ball.init(),
     SimulatorLock.init(),
     Prediction.init(),
+    ChatMessage.init(),
+    ChatRateLimit.init(),
   ]);
   return { env, testDbName: mongoose.connection.name };
 }
@@ -70,6 +74,8 @@ export async function clearTestBalls() {
       Ball.deleteMany({}),
       SimulatorLock.deleteMany({}),
       Prediction.deleteMany({}),
+      ChatMessage.deleteMany({}),
+      ChatRateLimit.deleteMany({}),
     ]);
   }
 }

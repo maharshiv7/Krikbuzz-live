@@ -33,6 +33,7 @@ export function createApp({
   jwtSecret,
   simulator = null,
   predictionService = null,
+  chatService = null,
   corsOrigins = [],
 }) {
   if (!jwtSecret || typeof jwtSecret !== "string") {
@@ -48,7 +49,7 @@ export function createApp({
   app.use("/api/auth", createAuthRouter(jwtSecret));
   app.use(
     "/api/matches",
-    createMatchesRouter(jwtSecret, { simulator, predictionService })
+    createMatchesRouter(jwtSecret, { simulator, predictionService, chatService })
   );
 
   app.use(notFoundHandler);

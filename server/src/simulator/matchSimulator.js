@@ -149,20 +149,21 @@ export class MatchSimulator extends EventEmitter {
     }
 
     const dbLatestSeq = await this.getLatestSeq(this.matchId);
-    if (dbLatestSeq <= this._state.seq) {
+    const upToDateForState = dbLatestSeq <= this._state.seq;
+    const upToDateForEmit = !emitNewBalls || dbLatestSeq <= this._lastEmittedSeq;
+    if (upToDateForState && upToDateForEmit) {
       return this.getMatchSummary();
     }
 
-    const sinceSeq = Math.max(this._state.seq, this._lastEmittedSeq);
-    const newBalls = emitNewBalls
-      ? await this.getBallsSince(this.matchId, sinceSeq)
-      : null;
+    if (!upToDateForState) {
+      await this.init({ updateEmittedSeq: false });
+    }
 
-    await this.init({ updateEmittedSeq: false });
-
-    if (newBalls && newBalls.length > 0) {
+    if (emitNewBalls) {
+      const newBalls = await this.getBallsSince(this.matchId, this._lastEmittedSeq);
       for (const ball of newBalls) {
         if (ball.seq > this._lastEmittedSeq) {
+          this._appendToCache(ball);
           this._lastEmittedSeq = ball.seq;
           this.emit("ball", ball);
         }

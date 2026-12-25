@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { parseChatInput } from "../chat/moderation.js";
 import { createRequireAuth, requireRole } from "../middleware/auth.js";
 import { parsePredictionInput } from "../predictions/predictionRules.js";
 import { AppError } from "../utils/AppError.js";
@@ -22,7 +23,7 @@ function parseSinceQuery(rawSince) {
 
 export function createMatchesRouter(
   jwtSecret,
-  { simulator = null, predictionService = null } = {}
+  { simulator = null, predictionService = null, chatService = null } = {}
 ) {
   const router = Router();
   const requireAuth = createRequireAuth(jwtSecret);
@@ -105,6 +106,43 @@ export function createMatchesRouter(
     }
 
     return res.status(200).json({ leaderboard });
+  });
+
+  router.get("/:id/chat", async (req, res) => {
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!chatService) {
+      return res.status(200).json({ messages: [] });
+    }
+
+    const messages = await chatService.getRecentMessages(req.params.id);
+    if (messages === null) {
+      throw new AppError(404, "Match not found");
+    }
+
+    return res.status(200).json({ messages });
+  });
+
+  router.post("/:id/chat", requireAuth, async (req, res) => {
+    const { text } = parseChatInput(req.body);
+
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!chatService) {
+      throw new AppError(503, "Chat service unavailable");
+    }
+
+    const message = await chatService.postMessage({
+      matchId: req.params.id,
+      user: req.user,
+      text,
+    });
+
+    return res.status(201).json({ message });
   });
 
   return router;

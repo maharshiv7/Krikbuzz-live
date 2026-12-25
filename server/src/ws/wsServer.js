@@ -39,6 +39,7 @@ export function attachWebSocketServer({
   server,
   simulator,
   predictionService = null,
+  chatService = null,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
   maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
@@ -133,6 +134,31 @@ export function attachWebSocketServer({
     }
   }
 
+  function sendNonBallPayload(client, payload) {
+    if (client.closed || client.ws.readyState !== WebSocket.OPEN) {
+      removeClient(client);
+      return false;
+    }
+
+    if (client.ws.bufferedAmount > maxBufferedBytes) {
+      removeClient(client, {
+        terminate: true,
+        closeCode: WS_CLOSE_SLOW_CLIENT,
+        closeReason: "Client too slow",
+      });
+      return false;
+    }
+
+    try {
+      client.ws.send(payload);
+      return true;
+    } catch (error) {
+      logger.error("WebSocket message send failed:", error?.message || error);
+      removeClient(client, { terminate: true });
+      return false;
+    }
+  }
+
   function handleLeaderboard(event) {
     if (clients.size === 0 || !event?.matchId) {
       return;
@@ -148,23 +174,41 @@ export function attachWebSocketServer({
       if (client.closed || !client.ready || client.matchId !== event.matchId) {
         continue;
       }
-      if (client.ws.readyState !== WebSocket.OPEN) {
-        removeClient(client);
+      sendNonBallPayload(client, payload);
+    }
+  }
+
+  function handleChat(chatMessage) {
+    if (clients.size === 0 || !chatMessage?.matchId) {
+      return;
+    }
+
+    const payload = JSON.stringify({
+      type: "chat",
+      id: chatMessage.id,
+      matchId: chatMessage.matchId,
+      matchNumber: chatMessage.matchNumber,
+      userId: chatMessage.userId,
+      name: chatMessage.name,
+      text: chatMessage.text,
+      createdAt: chatMessage.createdAt,
+    });
+
+    for (const client of Array.from(clients)) {
+      if (client.closed || client.matchId !== chatMessage.matchId) {
         continue;
       }
-      if (client.ws.bufferedAmount > maxBufferedBytes) {
-        removeClient(client, {
-          terminate: true,
-          closeCode: WS_CLOSE_SLOW_CLIENT,
-          closeReason: "Client too slow",
-        });
+      if (!client.chatReady) {
+        if (client.chatBuffer.length < 100) {
+          client.chatBuffer.push(chatMessage);
+        }
         continue;
       }
-      try {
-        client.ws.send(payload);
-      } catch (error) {
-        logger.error("WebSocket leaderboard send failed:", error?.message || error);
-        removeClient(client, { terminate: true });
+      if (client.sentChatIds.has(chatMessage.id)) {
+        continue;
+      }
+      if (sendNonBallPayload(client, payload)) {
+        client.sentChatIds.add(chatMessage.id);
       }
     }
   }
@@ -200,8 +244,11 @@ export function attachWebSocketServer({
       matchId,
       isAlive: true,
       ready: false,
+      chatReady: !chatService,
       closed: false,
       buffer: [],
+      chatBuffer: [],
+      sentChatIds: new Set(),
       lastSentSeq: 0,
     };
 
@@ -297,6 +344,32 @@ export function attachWebSocketServer({
           `[ws] replay match=${matchId} source=${source} since=${requestedSince} effectiveSince=${effectiveSince} count=${history.length} buffered=${buffered.length} queryMs=${replayQueryMs} sendMs=${replaySendMs}`
         );
       }
+
+      if (chatService && !client.closed && ws.readyState === WebSocket.OPEN) {
+        const recentChats = await chatService.getRecentMessages(matchId);
+        if (client.closed || ws.readyState !== WebSocket.OPEN) {
+          removeClient(client);
+          return;
+        }
+        if (Array.isArray(recentChats)) {
+          for (const chatMsg of recentChats) {
+            if (client.closed) return;
+            if (client.sentChatIds.has(chatMsg.id)) continue;
+            if (sendNonBallPayload(client, JSON.stringify(chatMsg))) {
+              client.sentChatIds.add(chatMsg.id);
+            }
+          }
+        }
+        for (const bufferedChat of client.chatBuffer) {
+          if (client.closed) return;
+          if (client.sentChatIds.has(bufferedChat.id)) continue;
+          if (sendNonBallPayload(client, JSON.stringify(bufferedChat))) {
+            client.sentChatIds.add(bufferedChat.id);
+          }
+        }
+        client.chatBuffer = [];
+        client.chatReady = true;
+      }
     } catch (error) {
       logger.error("WebSocket replay failed:", error?.message || error);
       removeClient(client, { closeCode: 1011, closeReason: "Replay failed" });
@@ -350,6 +423,9 @@ export function attachWebSocketServer({
   if (predictionService) {
     predictionService.on("leaderboard", handleLeaderboard);
   }
+  if (chatService) {
+    chatService.on("chat", handleChat);
+  }
 
   function close() {
     clearInterval(pingTimer);
@@ -357,6 +433,9 @@ export function attachWebSocketServer({
     simulator.off("ball", handleBall);
     if (predictionService) {
       predictionService.off("leaderboard", handleLeaderboard);
+    }
+    if (chatService) {
+      chatService.off("chat", handleChat);
     }
 
     for (const client of Array.from(clients)) {

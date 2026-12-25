@@ -3,7 +3,10 @@ import { createApp } from "./app.js";
 import { connectDb, disconnectDb } from "./config/db.js";
 import { loadEnv } from "./config/env.js";
 import { seedAdmin } from "./config/seedAdmin.js";
+import { ChatService } from "./chat/chatService.js";
 import { Ball } from "./models/Ball.js";
+import { ChatMessage } from "./models/ChatMessage.js";
+import { ChatRateLimit } from "./models/ChatRateLimit.js";
 import { Prediction } from "./models/Prediction.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
@@ -20,6 +23,8 @@ async function startServer() {
     Ball.init(),
     SimulatorLock.init(),
     Prediction.init(),
+    ChatMessage.init(),
+    ChatRateLimit.init(),
   ]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
@@ -33,14 +38,22 @@ async function startServer() {
   predictionService.attach();
   await predictionService.recoverUnscoredOvers();
 
+  const chatService = new ChatService({ simulator });
+
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     simulator,
     predictionService,
+    chatService,
     corsOrigins: env.CORS_ORIGINS,
   });
   const server = http.createServer(app);
-  const wsHub = attachWebSocketServer({ server, simulator, predictionService });
+  const wsHub = attachWebSocketServer({
+    server,
+    simulator,
+    predictionService,
+    chatService,
+  });
 
   server.listen(env.PORT, () => {
     console.log(`Krikbuzz Live server listening on port ${env.PORT}`);
