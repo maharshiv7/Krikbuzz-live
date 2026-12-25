@@ -1,7 +1,7 @@
 const BUCKETS = [
-  { id: "0-5", label: "0–5", hint: "Quiet over" },
-  { id: "6-10", label: "6–10", hint: "Steady" },
-  { id: "11+", label: "11+", hint: "Big over" },
+  { id: "0-5", label: "0-5" },
+  { id: "6-10", label: "6-10" },
+  { id: "11+", label: "11+" },
 ];
 
 export function PredictionPanel({
@@ -30,34 +30,48 @@ export function PredictionPanel({
   return (
     <section
       aria-label="Over predictions"
-      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg"
+      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-white">Predict Next Over</h2>
-          <p className="text-xs text-slate-400">
-            Innings {openTarget.innings} • Over {openTarget.over} (Exact: 10 pts, Neighbor: 3 pts)
-          </p>
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700"
+          >
+            ◎
+          </span>
+          <h2 className="text-sm font-bold text-slate-900">Predict the over</h2>
         </div>
 
+        <span className="rounded-full bg-[#ecfccb] px-2.5 py-0.5 text-xs font-bold text-[#3f6212]">
+          +10 pts
+        </span>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
+        <p>
+          How many runs in over {openTarget.over} (Innings {openTarget.innings})?
+        </p>
         <span
-          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
             existingForOpen
-              ? "bg-amber-500/15 text-amber-300"
-              : "bg-emerald-500/15 text-emerald-300"
+              ? "bg-amber-100 text-amber-800"
+              : "bg-blue-50 text-blue-700"
           }`}
         >
-          {existingForOpen ? "Locked (Predicted)" : `Over ${openTarget.over} Open`}
+          {existingForOpen ? "Locked" : "Open"}
         </span>
       </div>
 
       {!user ? (
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-          <p className="text-xs text-slate-300">Log in to predict runs and climb the leaderboard.</p>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <p className="text-xs text-slate-600">
+            Sign in to predict runs and earn points.
+          </p>
           <button
             type="button"
             onClick={onOpenAuth}
-            className="shrink-0 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
           >
             Log in
           </button>
@@ -76,55 +90,58 @@ export function PredictionPanel({
                 disabled={disabled}
                 aria-pressed={isSelected}
                 onClick={() => onPredict(openTarget, b.id)}
-                className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition disabled:cursor-not-allowed ${
+                className={`min-h-[44px] rounded-xl border px-2 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed ${
                   isSelected
-                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                    : "border-slate-700 bg-slate-950/80 text-white hover:border-emerald-500/60 hover:bg-slate-800 disabled:opacity-50"
+                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                    : "border-blue-200 bg-white text-blue-800 hover:border-blue-500 hover:bg-blue-50 disabled:opacity-55"
                 }`}
               >
-                <span className="text-sm font-bold">
-                  {isBusy ? "Saving…" : b.label}
-                </span>
-                <span className="text-[11px] text-slate-400">{b.hint}</span>
+                {isBusy ? "…" : b.label}
               </button>
             );
           })}
         </div>
       )}
 
+      <p className="mt-3 text-[11px] text-slate-500">
+        Correct +10 pts • Adjacent bucket +3 pts
+      </p>
+
       {error && (
-        <p role="alert" className="mt-2 text-xs text-rose-400">
+        <p role="alert" className="mt-2 text-xs font-medium text-rose-600">
           {error}
         </p>
       )}
 
       {user && recentPredictions.length > 0 && (
-        <div className="mt-3 border-t border-slate-800 pt-3">
-          <p className="mb-2 text-xs font-medium text-slate-400">Your predictions</p>
+        <div className="mt-3 border-t border-slate-100 pt-3">
+          <p className="mb-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+            Your predictions
+          </p>
           <ul className="space-y-1.5">
             {recentPredictions.map((pred) => {
               const key = `${pred.matchNumber}:${pred.innings}:${pred.over}`;
               return (
                 <li
                   key={key}
-                  className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-1.5 text-xs"
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs"
                 >
-                  <span className="text-slate-300">
+                  <span className="text-slate-600">
                     M{pred.matchNumber} • I{pred.innings} Ov {pred.over} •{" "}
-                    <strong className="text-white">{pred.bucket}</strong>
+                    <strong className="text-slate-900">{pred.bucket}</strong>
                   </span>
                   {pred.status === "scored" ? (
                     <span
-                      className={`font-semibold ${
-                        pred.points > 0 ? "text-emerald-400" : "text-slate-400"
+                      className={`font-bold ${
+                        pred.points > 0 ? "text-emerald-700" : "text-slate-500"
                       }`}
                     >
-                      +{pred.points} pts ({pred.actualRuns} runs)
+                      +{pred.points} pts ({pred.actualRuns}r)
                     </span>
                   ) : pred.status === "void" ? (
-                    <span className="text-slate-500">Void (0 pts)</span>
+                    <span className="text-slate-400">Void</span>
                   ) : (
-                    <span className="text-amber-300">Pending</span>
+                    <span className="font-medium text-blue-600">Pending</span>
                   )}
                 </li>
               );

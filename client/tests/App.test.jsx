@@ -162,12 +162,15 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     const activeWs = MockWebSocket.instances.at(-1);
     expect(activeWs.url).toMatch(/\/ws\?matchId=demo&since=10$/);
 
-    // Opening WS alone must NOT show "Live" before a ball actually arrives.
+    // Opening WS alone must NOT show "LIVE" before a ball actually arrives.
     act(() => {
       activeWs.open();
     });
-    const headerStatus = screen.getByRole("banner").querySelector("p");
-    expect(headerStatus).not.toHaveTextContent(/^Live$/);
+    const statusIndicator = screen.getByLabelText("Connection status");
+    expect(statusIndicator).not.toHaveTextContent(/^LIVE$/i);
+    expect(document.body.textContent).not.toMatch(/AI commentary/i);
+    expect(document.body.textContent).not.toMatch(/Ask the match/i);
+    expect(document.body.textContent).not.toMatch(/Fan chat/i);
 
     // Ball 11 arrives (4 runs, new bowler).
     act(() => {
@@ -193,7 +196,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       });
     });
 
-    expect(headerStatus).toHaveTextContent("Live");
+    expect(statusIndicator).toHaveTextContent(/^LIVE$/i);
     expect(scoreboard).toHaveTextContent("16/1");
     expect(scoreboard).toHaveTextContent("(2.1 ov)");
     expect(scoreboard).toHaveTextContent("Adwait Sharma");
@@ -272,7 +275,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(feed).toHaveTextContent("#11");
     expect(feed).toHaveTextContent("#10");
 
-    // Innings 2 begins at seq 14 -> resets score/overs/wickets and sets target = 23.
+    // Innings 2 begins at seq 14 -> resets score/overs/wickets, shows Need 21 off 119.
     act(() => {
       activeWs.emitMessage({
         type: "ball",
@@ -296,19 +299,28 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       });
     });
 
-    expect(scoreboard).toHaveTextContent("Innings 2 of 2");
+    expect(scoreboard).toHaveTextContent("2nd innings");
     expect(scoreboard).toHaveTextContent("2/0");
     expect(scoreboard).toHaveTextContent("(0.1 ov)");
-    expect(scoreboard).toHaveTextContent("Target: 23");
+    expect(scoreboard).toHaveTextContent("Need 21 off 119");
     expect(scoreboard).toHaveTextContent("Ishaan Verma");
     expect(scoreboard).toHaveTextContent("Vikram Shetty");
     expect(within(feed).getAllByRole("listitem")).toHaveLength(5);
 
-    // If no ball arrives for > 8s, "Live" must clear and reconnect automatically.
+    // Switch to Scorecard tab and confirm it reflects Innings 2 balls only.
+    act(() => {
+      screen.getByRole("tab", { name: "Scorecard" }).click();
+    });
+    const scorecardPanel = screen.getByLabelText("Innings scorecard");
+    expect(scorecardPanel).toHaveTextContent("Ishaan Verma");
+    expect(scorecardPanel).toHaveTextContent("Vikram Shetty");
+    expect(scorecardPanel).not.toHaveTextContent("Adwait Sharma");
+
+    // If no ball arrives for > 8s, "LIVE" must clear and reconnect automatically.
     act(() => {
       vi.advanceTimersByTime(9000);
     });
-    expect(headerStatus).not.toHaveTextContent(/^Live$/);
+    expect(statusIndicator).toHaveTextContent(/RECONNECTING/i);
 
     // Reconnect should use lastSeq = 14.
     act(() => {

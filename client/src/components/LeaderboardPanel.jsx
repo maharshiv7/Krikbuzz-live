@@ -1,55 +1,53 @@
 export function LeaderboardPanel({ leaderboard, currentUserId }) {
   if (!leaderboard || leaderboard.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-center text-sm text-slate-400">
+      <div className="p-6 text-center text-sm text-slate-500">
         No scored predictions yet. Predict the next over to get on the board!
       </div>
     );
   }
 
   return (
-    <ol aria-label="Prediction leaderboard" className="space-y-2">
+    <ol aria-label="Prediction leaderboard" className="divide-y divide-slate-100">
       {leaderboard.map((entry) => {
         const isCurrentUser = currentUserId && entry.userId === currentUserId;
         return (
           <li
             key={entry.userId}
-            className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
-              isCurrentUser
-                ? "border-emerald-500/50 bg-emerald-500/10"
-                : "border-slate-800 bg-slate-900/80"
+            className={`flex items-center justify-between px-4 py-3 sm:px-5 ${
+              isCurrentUser ? "bg-blue-50/70" : ""
             }`}
           >
             <div className="flex min-w-0 items-center gap-3">
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   entry.rank === 1
-                    ? "bg-amber-400 text-slate-950"
+                    ? "bg-[#a3e635] text-[#0b1630]"
                     : entry.rank === 2
-                      ? "bg-slate-300 text-slate-950"
+                      ? "bg-blue-600 text-white"
                       : entry.rank === 3
-                        ? "bg-amber-700 text-white"
-                        : "bg-slate-800 text-slate-300"
+                        ? "bg-slate-800 text-white"
+                        : "bg-slate-100 text-slate-700"
                 }`}
               >
                 {entry.rank}
               </span>
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-white">
+                <p className="truncate text-sm font-semibold text-slate-900">
                   {entry.name}
                   {isCurrentUser && (
-                    <span className="ml-1.5 text-xs font-normal text-emerald-300">
+                    <span className="ml-1.5 text-xs font-semibold text-blue-700">
                       (You)
                     </span>
                   )}
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-xs text-slate-500">
                   {entry.scoredCount} overs • {entry.exactHits} exact
                 </p>
               </div>
             </div>
 
-            <span className="shrink-0 text-sm font-bold text-emerald-400 tabular-nums">
+            <span className="shrink-0 text-sm font-bold text-blue-700 tabular-nums">
               {entry.points} pts
             </span>
           </li>

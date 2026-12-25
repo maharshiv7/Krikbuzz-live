@@ -54,24 +54,24 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#071535]/60 p-4 backdrop-blur-xs sm:items-center"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl">
         <div className="flex items-center justify-between">
-          <h2 id="auth-modal-title" className="text-lg font-bold text-white">
-            {mode === "signup" ? "Create Fan Account" : "Log In"}
+          <h2 id="auth-modal-title" className="text-lg font-bold text-slate-900">
+            {mode === "signup" ? "Create Fan Account" : "Sign In"}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded-lg px-2.5 py-1 text-sm text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             ✕
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-950 p-1">
+        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => {
@@ -80,11 +80,11 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "login"
-                ? "bg-slate-800 text-white"
-                : "text-slate-400 hover:text-white"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Log In
+            Sign In
           </button>
           <button
             type="button"
@@ -94,8 +94,8 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "signup"
-                ? "bg-slate-800 text-white"
-                : "text-slate-400 hover:text-white"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             Sign Up
@@ -105,7 +105,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           {mode === "signup" && (
             <div>
-              <label htmlFor="auth-name" className="block text-xs font-medium text-slate-300">
+              <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-700">
                 Name
               </label>
               <input
@@ -116,13 +116,13 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Your name"
-                className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300">
+            <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700">
               Email
             </label>
             <input
@@ -133,12 +133,12 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="fan@example.com"
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
             />
           </div>
 
           <div>
-            <label htmlFor="auth-password" className="block text-xs font-medium text-slate-300">
+            <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
               Password
             </label>
             <input
@@ -150,14 +150,14 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 8 characters"
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white placeholder:text-slate-500"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
             />
           </div>
 
           {error && (
             <p
               role="alert"
-              className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
             >
               {error}
             </p>
@@ -166,15 +166,15 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting
               ? mode === "signup"
                 ? "Creating account…"
-                : "Logging in…"
+                : "Signing in…"
               : mode === "signup"
                 ? "Create Account"
-                : "Log In"}
+                : "Sign In"}
           </button>
         </form>
       </div>

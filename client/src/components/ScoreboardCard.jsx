@@ -1,5 +1,99 @@
+import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchState.js";
+
+function getMiniBallPill(ball) {
+  if (ball.wicket) {
+    return { text: "W", classes: "bg-rose-500 text-white" };
+  }
+  if (ball.extraType === "wide") {
+    return {
+      text: `${ball.extras > 1 ? ball.extras : ""}Wd`,
+      classes: "bg-amber-300 text-slate-950",
+    };
+  }
+  if (ball.extraType === "noball") {
+    return {
+      text: `${ball.batterRuns > 0 ? `${ball.batterRuns}+` : ""}Nb`,
+      classes: "bg-amber-300 text-slate-950",
+    };
+  }
+  if (ball.batterRuns === 6) {
+    return { text: "6", classes: "bg-[#a3e635] text-[#0b1630]" };
+  }
+  if (ball.batterRuns === 4) {
+    return { text: "4", classes: "bg-sky-300 text-[#0b1630]" };
+  }
+  const total = (ball.batterRuns || 0) + (ball.extras || 0);
+  return {
+    text: String(total),
+    classes: "bg-white/95 text-[#0b1630]",
+  };
+}
+
+function StadiumBackdrop() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 800 320"
+      preserveAspectRatio="xMidYMid slice"
+      className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
+    >
+      <defs>
+        <radialGradient id="stadiumGlowLeft" cx="28%" cy="18%" r="48%">
+          <stop offset="0%" stopColor="#93c5fd" stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#0b2764" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id="stadiumGlowRight" cx="76%" cy="14%" r="50%">
+          <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.7" />
+          <stop offset="100%" stopColor="#0b2764" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="800" height="320" fill="url(#stadiumGlowLeft)" />
+      <rect width="800" height="320" fill="url(#stadiumGlowRight)" />
+
+      {/* Left floodlight mast */}
+      <g stroke="#93c5fd" strokeOpacity="0.45" strokeWidth="2.5" fill="none">
+        <line x1="230" y1="78" x2="215" y2="235" />
+        <line x1="252" y1="80" x2="265" y2="235" />
+        <rect x="206" y="42" width="70" height="36" rx="5" fill="#dbeafe" fillOpacity="0.2" />
+      </g>
+
+      {/* Right floodlight mast */}
+      <g stroke="#bfdbfe" strokeOpacity="0.5" strokeWidth="2.5" fill="none">
+        <line x1="590" y1="68" x2="575" y2="225" />
+        <line x1="618" y1="70" x2="632" y2="225" />
+        <rect x="562" y="28" width="84" height="40" rx="6" fill="#e0f2fe" fillOpacity="0.24" />
+      </g>
+
+      {/* Curved stadium tiers */}
+      <path
+        d="M -20 265 Q 400 185 820 265"
+        stroke="#60a5fa"
+        strokeOpacity="0.35"
+        strokeWidth="2"
+        fill="none"
+      />
+      <path
+        d="M -20 285 Q 400 210 820 285"
+        stroke="#93c5fd"
+        strokeOpacity="0.25"
+        strokeWidth="1.5"
+        fill="none"
+      />
+      <path
+        d="M -20 308 Q 400 238 820 308"
+        stroke="#bae6fd"
+        strokeOpacity="0.2"
+        strokeWidth="1.5"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
 export function ScoreboardCard({
   match,
+  inningsBalls,
+  scorecardData,
   user,
   onSimulate,
   simulating,
@@ -12,91 +106,172 @@ export function ScoreboardCard({
   const { scorecard } = match;
   const isAdmin = user?.role === "admin";
   const lastBall = match.lastBall;
+  const currentOver = getCurrentOverSummary(inningsBalls, match);
+
+  const battingShort =
+    match.teams?.find((t) => t.name === match.battingTeam)?.shortName ||
+    match.battingTeam?.slice(0, 3).toUpperCase();
+
+  const runsNeeded =
+    match.target !== null && match.target !== undefined
+      ? Math.max(0, match.target - (scorecard.runs ?? 0))
+      : null;
+  const ballsRemaining = Math.max(
+    0,
+    MAX_INNINGS_LEGAL_BALLS - (scorecard.legalBalls ?? 0)
+  );
+
+  const strikerStats = scorecardData?.batters?.find(
+    (b) => b.name === match.striker
+  );
+  const nonStrikerStats = scorecardData?.batters?.find(
+    (b) => b.name === match.nonStriker
+  );
+  const bowlerStats = scorecardData?.bowlers?.find(
+    (bw) => bw.name === match.bowler
+  );
 
   return (
     <section
       aria-label="Live scoreboard"
-      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg"
+      className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#071535] via-[#0b2764] to-[#0e449b] p-4 text-white shadow-md sm:p-6"
     >
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-400">
-        <span>
-          Match #{match.matchNumber} • Innings {match.innings} of 2 • {match.format}
-        </span>
-        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-emerald-300">
-          {match.teams?.map((t) => t.shortName).join(" vs ")}
-        </span>
-      </div>
+      <StadiumBackdrop />
 
-      <div className="mt-3 flex items-baseline justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-emerald-400">{match.battingTeam}</p>
-          <p className="mt-0.5 text-3xl font-bold tracking-tight text-white tabular-nums">
+      <div className="relative z-10">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-7 items-center rounded-md bg-white/15 px-2 text-xs font-bold tracking-wide text-[#a3e635] ring-1 ring-white/20">
+              {battingShort}
+            </span>
+            <p className="text-sm font-semibold text-white sm:text-base">
+              {match.battingTeam}
+            </p>
+            <span className="text-xs text-blue-200">
+              {match.innings === 1 ? "1st innings" : "2nd innings"}
+            </span>
+          </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onSimulate}
+              disabled={simulating}
+              className="rounded-lg bg-[#a3e635] px-3 py-1.5 text-xs font-bold text-[#0b1630] shadow-sm transition hover:bg-[#bef264] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {simulating ? "Bowling…" : "Bowl a ball"}
+            </button>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <p className="text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl">
             {scorecard.runs}/{scorecard.wickets}
-            <span className="ml-2 text-base font-normal text-slate-400">
-              ({scorecard.overs} ov)
-            </span>
           </p>
+          <span className="text-base font-medium text-blue-100 tabular-nums sm:text-lg">
+            ({scorecard.overs} ov)
+          </span>
         </div>
 
-        <div className="text-right text-xs text-slate-300">
-          <p>
-            CRR:{" "}
-            <span className="font-semibold text-white tabular-nums">
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-blue-100 sm:text-sm">
+          <span>
+            CRR{" "}
+            <strong className="font-semibold text-white tabular-nums">
               {Number(scorecard.runRate || 0).toFixed(2)}
+            </strong>
+          </span>
+          {runsNeeded !== null ? (
+            <span className="font-medium text-blue-50">
+              Need{" "}
+              <strong className="text-[#a3e635] tabular-nums">{runsNeeded}</strong>{" "}
+              off{" "}
+              <strong className="text-white tabular-nums">{ballsRemaining}</strong>
+              <span className="ml-2 text-blue-200">(Target {match.target})</span>
             </span>
-          </p>
-          {match.target !== null && match.target !== undefined ? (
-            <p className="mt-1 text-amber-300">
-              Target:{" "}
-              <span className="font-semibold tabular-nums">{match.target}</span>
-            </p>
           ) : (
-            <p className="mt-1 text-slate-400">vs {match.bowlingTeam}</p>
+            <span className="text-blue-200">vs {match.bowlingTeam}</span>
           )}
         </div>
-      </div>
 
-      {lastBall?.inningsEnded && (
-        <div
-          role="status"
-          className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200"
-        >
-          Innings ended ({lastBall.inningsEndReason?.replace(/_/g, " ")}) — transitioning!
-        </div>
-      )}
-
-      <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-950/70 p-2.5 text-xs">
-        <div className="min-w-0">
-          <p className="text-[11px] text-slate-400">Striker *</p>
-          <p className="truncate font-semibold text-white">{match.striker}</p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-[11px] text-slate-400">Non-striker</p>
-          <p className="truncate font-medium text-slate-200">{match.nonStriker}</p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-[11px] text-slate-400">Bowler</p>
-          <p className="truncate font-medium text-emerald-300">{match.bowler}</p>
-        </div>
-      </div>
-
-      {isAdmin && (
-        <div className="mt-3 border-t border-slate-800 pt-3">
-          <button
-            type="button"
-            onClick={onSimulate}
-            disabled={simulating}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+        {lastBall?.inningsEnded && (
+          <div
+            role="status"
+            className="mt-3 rounded-lg border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 text-xs font-medium text-amber-100"
           >
-            {simulating ? "Bowling ball…" : "Bowl a ball (Admin)"}
-          </button>
-          {simulateError && (
-            <p role="alert" className="mt-2 text-xs text-rose-400">
-              {simulateError}
+            Innings ended ({lastBall.inningsEndReason?.replace(/_/g, " ")}) — starting next innings
+          </div>
+        )}
+
+        <div className="mt-4 grid grid-cols-1 gap-2 rounded-xl bg-[#05102b]/65 p-3 text-xs ring-1 ring-white/10 sm:grid-cols-3">
+          <div className="min-w-0">
+            <p className="text-[11px] text-blue-200">Striker *</p>
+            <p className="truncate font-semibold text-white">
+              {match.striker}
+              {strikerStats && (
+                <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
+                  {strikerStats.runs}({strikerStats.balls})
+                </span>
+              )}
             </p>
-          )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] text-blue-200">Non-striker</p>
+            <p className="truncate font-medium text-blue-50">
+              {match.nonStriker}
+              {nonStrikerStats && (
+                <span className="ml-1.5 font-normal text-blue-200 tabular-nums">
+                  {nonStrikerStats.runs}({nonStrikerStats.balls})
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] text-blue-200">Bowler</p>
+            <p className="truncate font-semibold text-[#a3e635]">
+              {match.bowler}
+              {bowlerStats && (
+                <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
+                  {bowlerStats.wickets}-{bowlerStats.runs} ({bowlerStats.overs})
+                </span>
+              )}
+            </p>
+          </div>
         </div>
-      )}
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-medium text-blue-100">
+              Over {currentOver.overNumber}
+            </span>
+            {currentOver.balls.length === 0 ? (
+              <span className="text-xs text-blue-200/80">Waiting for first ball…</span>
+            ) : (
+              currentOver.balls.map((b) => {
+                const pill = getMiniBallPill(b);
+                return (
+                  <span
+                    key={b.seq}
+                    title={`Ball ${b.over - 1}.${b.ballInOver}`}
+                    className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${pill.classes}`}
+                  >
+                    {pill.text}
+                  </span>
+                );
+              })
+            )}
+          </div>
+
+          <span className="text-xs font-bold text-[#a3e635] tabular-nums">
+            {currentOver.runs} {currentOver.runs === 1 ? "run" : "runs"}
+          </span>
+        </div>
+
+        {simulateError && (
+          <p role="alert" className="mt-2 text-xs text-rose-200">
+            {simulateError}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

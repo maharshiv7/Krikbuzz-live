@@ -4,6 +4,7 @@ import { BallFeed } from "./components/BallFeed.jsx";
 import { LeaderboardPanel } from "./components/LeaderboardPanel.jsx";
 import { PredictionPanel } from "./components/PredictionPanel.jsx";
 import { ScoreboardCard } from "./components/ScoreboardCard.jsx";
+import { ScorecardPanel } from "./components/ScorecardPanel.jsx";
 import {
   fetchBalls,
   fetchLeaderboard,
@@ -19,6 +20,7 @@ import {
   saveUserPredictions,
 } from "./lib/auth.js";
 import {
+  buildScorecardFromBalls,
   evaluatePredictionFromBalls,
   getOpenTarget,
   matchReducer,
@@ -26,13 +28,29 @@ import {
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
 const MATCH_ID = "demo";
+const TABS = ["commentary", "scorecard", "leaderboard"];
+
+function BrandMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 32 32"
+      className="h-7 w-7 shrink-0"
+      fill="none"
+    >
+      <circle cx="16" cy="16" r="15" fill="#132954" stroke="#a3e635" strokeWidth="2" />
+      <path d="M11 9v14M16 8v15M21 9v14" stroke="#a3e635" strokeWidth="2" strokeLinecap="round" />
+      <path d="M9.5 10h13" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function App() {
   const initialSession = useMemo(() => loadSession(), []);
   const [token, setToken] = useState(initialSession.token);
   const [user, setUser] = useState(initialSession.user);
   const [sessionNotice, setSessionNotice] = useState(
-    initialSession.expired ? "Your previous session expired. Please log in again." : ""
+    initialSession.expired ? "Your previous session expired. Please sign in again." : ""
   );
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -41,13 +59,14 @@ export default function App() {
   const [matchState, dispatchMatch] = useReducer(matchReducer, {
     match: null,
     balls: [],
+    inningsBalls: [],
   });
-  const { match, balls } = matchState;
+  const { match, balls, inningsBalls } = matchState;
   const [leaderboard, setLeaderboard] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
-  const [activeTab, setActiveTab] = useState("balls");
+  const [activeTab, setActiveTab] = useState("commentary");
   const [predictionsByKey, setPredictionsByKey] = useState(() =>
     loadUserPredictions(initialSession.user?.id)
   );
@@ -63,7 +82,7 @@ export default function App() {
     clearSession();
     setToken(null);
     setUser(null);
-    setSessionNotice("Your session expired. Please log in again.");
+    setSessionNotice("Your session expired. Please sign in again.");
     setAuthMode("login");
     setAuthModalOpen(true);
   }, []);
@@ -108,7 +127,6 @@ export default function App() {
     dispatchMatch({ type: "APPLY_BALL", ball });
   }, []);
 
-  // Re-evaluate pending client predictions as balls arrive.
   useEffect(() => {
     if (!user?.id || balls.length === 0) {
       return;
@@ -142,6 +160,10 @@ export default function App() {
   });
 
   const openTarget = useMemo(() => getOpenTarget(match), [match]);
+  const scorecardData = useMemo(
+    () => buildScorecardFromBalls(inningsBalls, match),
+    [inningsBalls, match]
+  );
 
   function handleAuthSuccess(result) {
     saveSession({ token: result.token, user: result.user });
@@ -210,61 +232,65 @@ export default function App() {
   }
 
   function handleTabKeyDown(event) {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    const currentIdx = TABS.indexOf(activeTab);
+    if (event.key === "ArrowRight") {
       event.preventDefault();
-      setActiveTab((prev) => (prev === "balls" ? "leaderboard" : "balls"));
+      setActiveTab(TABS[(currentIdx + 1) % TABS.length]);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setActiveTab(TABS[(currentIdx - 1 + TABS.length) % TABS.length]);
     }
   }
 
+  const statusLabel =
+    wsStatus === "live"
+      ? "LIVE"
+      : wsStatus === "connected"
+        ? "WAITING"
+        : wsStatus === "reconnecting"
+          ? "RECONNECTING"
+          : "CONNECTING";
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-2 px-4 py-3">
+    <div className="min-h-screen bg-[#f4f7fb] text-slate-900">
+      <header className="sticky top-0 z-30 bg-[#0b1630] text-white shadow-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 text-sm font-black text-slate-950">
-              K
-            </span>
-            <div>
-              <h1 className="text-sm font-bold leading-tight text-white">
-                Krikbuzz Live
-              </h1>
-              <p
-                aria-live="polite"
-                className="flex items-center gap-1.5 text-[11px] text-slate-400"
-              >
-                <span
-                  className={`inline-block h-2 w-2 rounded-full ${
-                    wsStatus === "live"
-                      ? "bg-emerald-400"
-                      : wsStatus === "reconnecting"
-                        ? "bg-amber-400 animate-pulse"
-                        : "bg-slate-500"
-                  }`}
-                />
-                {wsStatus === "live"
-                  ? "Live"
-                  : wsStatus === "connected"
-                    ? "Waiting for ball…"
+            <BrandMark />
+            <div className="flex items-center gap-2">
+              <span className="text-base font-extrabold tracking-tight text-white">
+                krikbuzz
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider ${
+                  wsStatus === "live"
+                    ? "bg-[#a3e635] text-[#0b1630]"
                     : wsStatus === "reconnecting"
-                      ? "Reconnecting…"
-                      : "Connecting…"}
-              </p>
+                      ? "bg-amber-400 text-[#0b1630]"
+                      : "bg-slate-700 text-slate-200"
+                }`}
+              >
+                {wsStatus === "live" ? "LIVE" : "MATCH"}
+              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             {user ? (
               <>
-                <span className="max-w-[110px] truncate rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200">
-                  {user.name}
-                  {user.role === "admin" ? " (Admin)" : ""}
-                </span>
+                {user.role === "admin" && (
+                  <span className="hidden rounded-md bg-white/10 px-2 py-1 text-xs font-semibold text-[#a3e635] sm:inline-block">
+                    Admin
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-600 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15"
                 >
-                  Log out
+                  <span className="max-w-[95px] truncate">{user.name}</span>
+                  <span className="text-slate-400">•</span>
+                  <span>Sign out</span>
                 </button>
               </>
             ) : (
@@ -275,7 +301,7 @@ export default function App() {
                     setAuthMode("login");
                     setAuthModalOpen(true);
                   }}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  className="rounded-full border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-white/10"
                 >
                   Log in
                 </button>
@@ -285,7 +311,7 @@ export default function App() {
                     setAuthMode("signup");
                     setAuthModalOpen(true);
                   }}
-                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                  className="rounded-full bg-[#a3e635] px-3 py-1.5 text-xs font-bold text-[#0b1630] transition hover:bg-[#bef264]"
                 >
                   Sign up
                 </button>
@@ -295,18 +321,18 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-xl space-y-4 px-4 py-4 pb-12">
+      <main className="mx-auto max-w-6xl px-3 py-5 pb-12 sm:px-6">
         {sessionNotice && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+            className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
           >
             <span>{sessionNotice}</span>
             <button
               type="button"
               onClick={() => setSessionNotice("")}
               aria-label="Dismiss notice"
-              className="text-amber-300 hover:text-white"
+              className="text-amber-700 hover:text-amber-950"
             >
               ✕
             </button>
@@ -317,111 +343,187 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900"
           >
             Connection lost. Reconnecting from ball #{lastSeqRef.current}…
           </div>
         )}
 
         {loading ? (
-          <div className="space-y-4" aria-busy="true" aria-label="Loading match">
-            <div className="h-44 animate-pulse rounded-2xl bg-slate-900" />
-            <div className="h-32 animate-pulse rounded-2xl bg-slate-900" />
-            <div className="h-48 animate-pulse rounded-2xl bg-slate-900" />
+          <div
+            className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]"
+            aria-busy="true"
+            aria-label="Loading match"
+          >
+            <div className="space-y-4">
+              <div className="h-56 animate-pulse rounded-2xl bg-slate-200" />
+              <div className="h-72 animate-pulse rounded-2xl bg-white" />
+            </div>
+            <div className="h-48 animate-pulse rounded-2xl bg-white" />
           </div>
         ) : loadError ? (
           <div
             role="alert"
-            className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center"
+            className="rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm"
           >
-            <p className="text-sm font-medium text-rose-200">{loadError}</p>
+            <p className="text-sm font-semibold text-rose-700">{loadError}</p>
             <button
               type="button"
               onClick={loadInitialData}
-              className="mt-3 rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-400"
+              className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
               Retry
             </button>
           </div>
         ) : (
           <>
-            <ScoreboardCard
-              match={match}
-              user={user}
-              onSimulate={handleSimulate}
-              simulating={simulating}
-              simulateError={simulateError}
-            />
-
-            <PredictionPanel
-              openTarget={openTarget}
-              user={user}
-              predictionsByKey={predictionsByKey}
-              submittingBucket={submittingBucket}
-              error={predictionError}
-              onPredict={handlePredict}
-              onOpenAuth={() => {
-                setAuthMode("login");
-                setAuthModalOpen(true);
-              }}
-            />
-
-            <section aria-label="Match details">
-              <div
-                role="tablist"
-                aria-label="Feed and leaderboard tabs"
-                onKeyDown={handleTabKeyDown}
-                className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1"
-              >
-                <button
-                  id="tab-balls"
-                  role="tab"
-                  type="button"
-                  aria-selected={activeTab === "balls"}
-                  aria-controls="panel-balls"
-                  onClick={() => setActiveTab("balls")}
-                  className={`rounded-lg py-2 text-xs font-semibold transition ${
-                    activeTab === "balls"
-                      ? "bg-emerald-500 text-slate-950"
-                      : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  Ball-by-Ball
-                </button>
-                <button
-                  id="tab-leaderboard"
-                  role="tab"
-                  type="button"
-                  aria-selected={activeTab === "leaderboard"}
-                  aria-controls="panel-leaderboard"
-                  onClick={() => setActiveTab("leaderboard")}
-                  className={`rounded-lg py-2 text-xs font-semibold transition ${
-                    activeTab === "leaderboard"
-                      ? "bg-emerald-500 text-slate-950"
-                      : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  Leaderboard ({leaderboard.length})
-                </button>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+                  {match?.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
+                </h1>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {match?.format || "T20"} • Match #{match?.matchNumber} • Simulated live
+                </p>
               </div>
 
-              {activeTab === "balls" ? (
-                <div id="panel-balls" role="tabpanel" aria-labelledby="tab-balls">
-                  <BallFeed balls={balls} />
-                </div>
-              ) : (
-                <div
-                  id="panel-leaderboard"
-                  role="tabpanel"
-                  aria-labelledby="tab-leaderboard"
-                >
-                  <LeaderboardPanel
-                    leaderboard={leaderboard}
-                    currentUserId={user?.id}
+              <p
+                aria-live="polite"
+                aria-label="Connection status"
+                className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-600 uppercase"
+              >
+                <span
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    wsStatus === "live"
+                      ? "bg-emerald-500"
+                      : wsStatus === "reconnecting"
+                        ? "bg-amber-500 animate-pulse"
+                        : "bg-slate-400"
+                  }`}
+                />
+                {statusLabel}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
+              <div className="min-w-0 space-y-5">
+                <ScoreboardCard
+                  match={match}
+                  inningsBalls={inningsBalls}
+                  scorecardData={scorecardData}
+                  user={user}
+                  onSimulate={handleSimulate}
+                  simulating={simulating}
+                  simulateError={simulateError}
+                />
+
+                {/* On phones, show Predictions right under the scoreboard before tabs */}
+                <div className="lg:hidden">
+                  <PredictionPanel
+                    openTarget={openTarget}
+                    user={user}
+                    predictionsByKey={predictionsByKey}
+                    submittingBucket={submittingBucket}
+                    error={predictionError}
+                    onPredict={handlePredict}
+                    onOpenAuth={() => {
+                      setAuthMode("login");
+                      setAuthModalOpen(true);
+                    }}
                   />
                 </div>
-              )}
-            </section>
+
+                <section
+                  aria-label="Match details"
+                  className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm"
+                >
+                  <div
+                    role="tablist"
+                    aria-label="Match views"
+                    onKeyDown={handleTabKeyDown}
+                    className="flex border-b border-slate-200 px-4 sm:px-5"
+                  >
+                    {[
+                      { id: "commentary", label: "Commentary" },
+                      { id: "scorecard", label: "Scorecard" },
+                      {
+                        id: "leaderboard",
+                        label: `Leaderboard (${leaderboard.length})`,
+                      },
+                    ].map((tab) => {
+                      const selected = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          id={`tab-${tab.id}`}
+                          role="tab"
+                          type="button"
+                          aria-selected={selected}
+                          aria-controls={`panel-${tab.id}`}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`-mb-px border-b-2 px-3 py-3 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+                            selected
+                              ? "border-blue-600 text-blue-700"
+                              : "border-transparent text-slate-500 hover:text-slate-900"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {activeTab === "commentary" && (
+                    <div
+                      id="panel-commentary"
+                      role="tabpanel"
+                      aria-labelledby="tab-commentary"
+                    >
+                      <BallFeed balls={balls} />
+                    </div>
+                  )}
+
+                  {activeTab === "scorecard" && (
+                    <div
+                      id="panel-scorecard"
+                      role="tabpanel"
+                      aria-labelledby="tab-scorecard"
+                    >
+                      <ScorecardPanel match={match} scorecardData={scorecardData} />
+                    </div>
+                  )}
+
+                  {activeTab === "leaderboard" && (
+                    <div
+                      id="panel-leaderboard"
+                      role="tabpanel"
+                      aria-labelledby="tab-leaderboard"
+                    >
+                      <LeaderboardPanel
+                        leaderboard={leaderboard}
+                        currentUserId={user?.id}
+                      />
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              {/* Right column on desktop: Predictions + reserved space for future M5/M6 */}
+              <aside className="hidden space-y-5 lg:block" aria-label="Match sidebar">
+                <PredictionPanel
+                  openTarget={openTarget}
+                  user={user}
+                  predictionsByKey={predictionsByKey}
+                  submittingBucket={submittingBucket}
+                  error={predictionError}
+                  onPredict={handlePredict}
+                  onOpenAuth={() => {
+                    setAuthMode("login");
+                    setAuthModalOpen(true);
+                  }}
+                />
+              </aside>
+            </div>
           </>
         )}
       </main>

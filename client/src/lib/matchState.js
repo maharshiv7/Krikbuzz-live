@@ -2,46 +2,7 @@ const BALLS_PER_OVER = 6;
 const MAX_OVERS = 20;
 const BUCKETS = ["0-5", "6-10", "11+"];
 export const MAX_FEED_BALLS = 150;
-
-export function matchReducer(state, action) {
-  if (action.type === "INIT_MATCH") {
-    const initialMatch = action.match ?? null;
-    const rawBalls = Array.isArray(action.balls) ? action.balls : [];
-    const sortedDesc = [...rawBalls].sort((a, b) => b.seq - a.seq);
-
-    if (!initialMatch) {
-      return { match: null, balls: sortedDesc.slice(0, MAX_FEED_BALLS) };
-    }
-
-    let nextMatch = initialMatch;
-    let nextBalls = sortedDesc.slice(0, MAX_FEED_BALLS);
-
-    // If /balls returned newer balls than /matches, apply them ascending.
-    const newerBalls = sortedDesc
-      .filter((b) => b.seq > (initialMatch.lastSeq ?? 0))
-      .sort((a, b) => a.seq - b.seq);
-    for (const ball of newerBalls) {
-      const res = applyBallToMatch(nextMatch, nextBalls, ball);
-      nextMatch = res.match;
-      nextBalls = res.balls;
-    }
-
-    return { match: nextMatch, balls: nextBalls };
-  }
-
-  if (action.type === "APPLY_BALL") {
-    const res = applyBallToMatch(state.match, state.balls, action.ball);
-    if (!res.applied) {
-      return state;
-    }
-    return {
-      match: res.match,
-      balls: res.balls,
-    };
-  }
-
-  return state;
-}
+export const MAX_INNINGS_LEGAL_BALLS = MAX_OVERS * BALLS_PER_OVER;
 
 export function formatOvers(legalBalls) {
   const safe = Math.max(0, legalBalls);
@@ -68,17 +29,104 @@ export function getTeamsForInnings(teams, matchNumber, innings) {
   };
 }
 
-export function applyBallToMatch(match, currentBalls, ball) {
+function filterInningsBalls(balls, match) {
+  if (!match) {
+    return [];
+  }
+  return balls
+    .filter(
+      (b) => b.matchNumber === match.matchNumber && b.innings === match.innings
+    )
+    .sort((a, b) => a.seq - b.seq);
+}
+
+export function matchReducer(state, action) {
+  if (action.type === "INIT_MATCH") {
+    const initialMatch = action.match ?? null;
+    const rawBalls = Array.isArray(action.balls) ? action.balls : [];
+    const sortedDesc = [...rawBalls].sort((a, b) => b.seq - a.seq);
+
+    if (!initialMatch) {
+      return {
+        match: null,
+        balls: sortedDesc.slice(0, MAX_FEED_BALLS),
+        inningsBalls: [],
+      };
+    }
+
+    const baseSeq = initialMatch.lastSeq ?? 0;
+    const baseBalls = rawBalls.filter((b) => b.seq <= baseSeq);
+    const baseSortedDesc = [...baseBalls].sort((a, b) => b.seq - a.seq);
+
+    let nextMatch = initialMatch;
+    let nextBalls = baseSortedDesc.slice(0, MAX_FEED_BALLS);
+    let nextInningsBalls = filterInningsBalls(baseBalls, initialMatch);
+
+    // If /balls returned newer balls than /matches, apply them ascending.
+    const newerBalls = rawBalls
+      .filter((b) => b.seq > baseSeq)
+      .sort((a, b) => a.seq - b.seq);
+    for (const ball of newerBalls) {
+      const res = applyBallToMatch(nextMatch, nextBalls, ball, nextInningsBalls);
+      nextMatch = res.match;
+      nextBalls = res.balls;
+      nextInningsBalls = res.inningsBalls;
+    }
+
+    return {
+      match: nextMatch,
+      balls: nextBalls,
+      inningsBalls: nextInningsBalls,
+    };
+  }
+
+  if (action.type === "APPLY_BALL") {
+    const res = applyBallToMatch(
+      state.match,
+      state.balls,
+      action.ball,
+      state.inningsBalls
+    );
+    if (!res.applied) {
+      return state;
+    }
+    return {
+      match: res.match,
+      balls: res.balls,
+      inningsBalls: res.inningsBalls,
+    };
+  }
+
+  return state;
+}
+
+export function applyBallToMatch(
+  match,
+  currentBalls,
+  ball,
+  currentInningsBalls = []
+) {
   if (!match || !ball || typeof ball.seq !== "number") {
-    return { match, balls: currentBalls, applied: false };
+    return {
+      match,
+      balls: currentBalls,
+      inningsBalls: currentInningsBalls,
+      applied: false,
+    };
   }
 
   // Never count a ball twice.
   if (
     ball.seq <= (match.lastSeq ?? 0) ||
-    currentBalls.some((existing) => existing.seq === ball.seq)
+    currentBalls.some((existing) => existing.seq === ball.seq) ||
+    currentInningsBalls.some((existing) => existing.seq === ball.seq)
   ) {
-    return { match, balls: currentBalls, applied: false };
+    return {
+      match,
+      balls: currentBalls,
+      inningsBalls: currentInningsBalls,
+      applied: false,
+    };
   }
 
   const isNewInningsOrMatch =
@@ -139,10 +187,208 @@ export function applyBallToMatch(match, currentBalls, ball) {
     .sort((a, b) => b.seq - a.seq)
     .slice(0, MAX_FEED_BALLS);
 
+  const nextInningsBalls = isNewInningsOrMatch
+    ? [ball]
+    : [...currentInningsBalls, ball].sort((a, b) => a.seq - b.seq);
+
   return {
     match: updatedMatch,
     balls: nextBalls,
+    inningsBalls: nextInningsBalls,
     applied: true,
+  };
+}
+
+export function getCurrentOverSummary(inningsBalls, match) {
+  if (!match) {
+    return { overNumber: 1, balls: [], runs: 0 };
+  }
+
+  const legalBalls = match.scorecard?.legalBalls ?? 0;
+  const activeOver =
+    legalBalls > 0 && legalBalls % BALLS_PER_OVER === 0 && match.lastBall?.isLegal
+      ? Math.floor(legalBalls / BALLS_PER_OVER)
+      : Math.floor(legalBalls / BALLS_PER_OVER) + 1;
+
+  // If the current innings hasn't bowled a single ball yet, show Over 1 empty.
+  const currentInningsOnly = (inningsBalls || []).filter(
+    (b) => b.matchNumber === match.matchNumber && b.innings === match.innings
+  );
+
+  if (currentInningsOnly.length === 0) {
+    return { overNumber: 1, balls: [], runs: 0 };
+  }
+
+  const overNumber = Math.min(MAX_OVERS, activeOver);
+  const overBalls = currentInningsOnly
+    .filter((b) => b.over === overNumber)
+    .sort((a, b) => a.seq - b.seq);
+  const runs = overBalls.reduce(
+    (sum, b) => sum + (b.batterRuns || 0) + (b.extras || 0),
+    0
+  );
+
+  return {
+    overNumber,
+    balls: overBalls,
+    runs,
+  };
+}
+
+export function buildScorecardFromBalls(inningsBalls = [], match = null) {
+  const relevant = match
+    ? inningsBalls.filter(
+        (b) => b.matchNumber === match.matchNumber && b.innings === match.innings
+      )
+    : [...inningsBalls];
+  const ordered = [...relevant].sort((a, b) => a.seq - b.seq);
+
+  const battersMap = new Map();
+  const bowlersMap = new Map();
+  const overBuckets = new Map(); // `${bowler}:${over}` -> { legal, runsConceded }
+  const extras = {
+    total: 0,
+    wides: 0,
+    noballs: 0,
+    byes: 0,
+    legbyes: 0,
+  };
+
+  let totalRuns = 0;
+  let totalWickets = 0;
+  let legalBalls = 0;
+
+  function ensureBatter(name) {
+    if (!name) return null;
+    if (!battersMap.has(name)) {
+      battersMap.set(name, {
+        name,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        dismissal: "not out",
+        isOut: false,
+      });
+    }
+    return battersMap.get(name);
+  }
+
+  function ensureBowler(name) {
+    if (!name) return null;
+    if (!bowlersMap.has(name)) {
+      bowlersMap.set(name, {
+        name,
+        legalBalls: 0,
+        maidens: 0,
+        runs: 0,
+        wickets: 0,
+      });
+    }
+    return bowlersMap.get(name);
+  }
+
+  for (const ball of ordered) {
+    const batRuns = ball.batterRuns || 0;
+    const ballExtras = ball.extras || 0;
+    totalRuns += batRuns + ballExtras;
+    if (ball.isLegal) {
+      legalBalls += 1;
+    }
+
+    const striker = ensureBatter(ball.striker);
+    ensureBatter(ball.nonStriker);
+
+    if (striker) {
+      striker.runs += batRuns;
+      if (ball.extraType !== "wide") {
+        striker.balls += 1;
+      }
+      if (batRuns === 4) {
+        striker.fours += 1;
+      } else if (batRuns === 6) {
+        striker.sixes += 1;
+      }
+    }
+
+    if (ballExtras > 0) {
+      extras.total += ballExtras;
+      if (ball.extraType === "wide") extras.wides += ballExtras;
+      else if (ball.extraType === "noball") extras.noballs += ballExtras;
+      else if (ball.extraType === "bye") extras.byes += ballExtras;
+      else if (ball.extraType === "legbye") extras.legbyes += ballExtras;
+    }
+
+    if (ball.wicket) {
+      totalWickets += 1;
+      const outName = ball.wicket.playerOut || ball.striker;
+      const outBatter = ensureBatter(outName);
+      if (outBatter) {
+        outBatter.isOut = true;
+        outBatter.dismissal =
+          ball.wicket.kind === "runout"
+            ? "run out"
+            : `${ball.wicket.kind} b ${ball.bowler}`;
+      }
+    }
+
+    const bowler = ensureBowler(ball.bowler);
+    if (bowler) {
+      if (ball.isLegal) {
+        bowler.legalBalls += 1;
+      }
+      const concededToBowler =
+        batRuns +
+        (ball.extraType === "wide" || ball.extraType === "noball" ? ballExtras : 0);
+      bowler.runs += concededToBowler;
+      if (ball.wicket && ball.wicket.kind !== "runout") {
+        bowler.wickets += 1;
+      }
+
+      const overKey = `${ball.bowler}:${ball.over}`;
+      const bucket = overBuckets.get(overKey) || {
+        bowler: ball.bowler,
+        legal: 0,
+        runsConceded: 0,
+      };
+      if (ball.isLegal) bucket.legal += 1;
+      bucket.runsConceded += concededToBowler;
+      overBuckets.set(overKey, bucket);
+    }
+  }
+
+  for (const bucket of overBuckets.values()) {
+    if (bucket.legal === BALLS_PER_OVER && bucket.runsConceded === 0) {
+      const bowler = bowlersMap.get(bucket.bowler);
+      if (bowler) {
+        bowler.maidens += 1;
+      }
+    }
+  }
+
+  const batters = Array.from(battersMap.values()).map((b) => ({
+    ...b,
+    strikeRate: b.balls > 0 ? Number(((b.runs * 100) / b.balls).toFixed(1)) : 0,
+  }));
+
+  const bowlers = Array.from(bowlersMap.values()).map((bw) => ({
+    ...bw,
+    overs: formatOvers(bw.legalBalls),
+    economy:
+      bw.legalBalls > 0
+        ? Number(((bw.runs * BALLS_PER_OVER) / bw.legalBalls).toFixed(2))
+        : 0,
+  }));
+
+  return {
+    batters,
+    bowlers,
+    extras,
+    totalRuns,
+    totalWickets,
+    legalBalls,
+    overs: formatOvers(legalBalls),
+    runRate: computeRunRate(totalRuns, legalBalls),
   };
 }
 
@@ -155,7 +401,6 @@ export function getOpenTarget(match) {
   const currentOver = Math.floor(legalBalls / BALLS_PER_OVER) + 1;
   const lastBall = match.lastBall;
 
-  // If the previous ball ended the innings, the next innings' over 1 is open.
   if (
     lastBall &&
     lastBall.matchNumber === match.matchNumber &&

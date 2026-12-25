@@ -2,112 +2,107 @@ function getBallBadge(ball) {
   if (ball.wicket) {
     return {
       text: "W",
-      classes: "bg-rose-500 text-white",
+      classes: "bg-rose-600 text-white",
     };
   }
   if (ball.extraType === "wide") {
     return {
-      text: `${ball.extras > 1 ? `${ball.extras}` : ""}WD`,
-      classes: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
+      text: `${ball.extras > 1 ? `${ball.extras}` : ""}Wd`,
+      classes: "bg-amber-100 text-amber-900 border border-amber-300",
     };
   }
   if (ball.extraType === "noball") {
     return {
-      text: `${ball.batterRuns > 0 ? `${ball.batterRuns}+` : ""}NB`,
-      classes: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
+      text: `${ball.batterRuns > 0 ? `${ball.batterRuns}+` : ""}Nb`,
+      classes: "bg-amber-100 text-amber-900 border border-amber-300",
     };
   }
   if (ball.batterRuns === 6) {
     return {
       text: "6",
-      classes: "bg-emerald-500 text-slate-950",
+      classes: "bg-[#a3e635] text-[#0b1630]",
     };
   }
   if (ball.batterRuns === 4) {
     return {
       text: "4",
-      classes: "bg-sky-500 text-slate-950",
+      classes: "bg-blue-600 text-white",
     };
   }
   const total = (ball.batterRuns || 0) + (ball.extras || 0);
   return {
     text: String(total),
-    classes: "bg-slate-800 text-slate-200",
+    classes: "bg-slate-100 text-slate-800 border border-slate-200",
   };
 }
 
 function describeBall(ball) {
   const total = (ball.batterRuns || 0) + (ball.extras || 0);
   if (ball.wicket) {
-    return `OUT! ${ball.wicket.playerOut} (${ball.wicket.kind})`;
+    return `${ball.wicket.playerOut} is out (${ball.wicket.kind}) off ${ball.bowler}.`;
   }
   if (ball.extraType) {
-    const extraLabel =
+    const label =
       ball.extraType === "wide"
-        ? "Wide"
+        ? "Wide ball"
         : ball.extraType === "noball"
           ? "No-ball"
           : ball.extraType === "legbye"
             ? "Leg bye"
             : "Bye";
-    return `${extraLabel} • ${total} ${total === 1 ? "run" : "runs"}`;
+    return `${label} by ${ball.bowler}, ${total} ${total === 1 ? "run" : "runs"} added.`;
   }
   if (ball.batterRuns === 0) {
-    return "Dot ball";
+    return `${ball.striker} plays a dot ball to ${ball.bowler}.`;
   }
   if (ball.batterRuns === 4) {
-    return "FOUR! Driven to the boundary";
+    return `FOUR! ${ball.striker} drives ${ball.bowler} to the boundary.`;
   }
   if (ball.batterRuns === 6) {
-    return "SIX! Cleanly over the ropes";
+    return `SIX! ${ball.striker} sends ${ball.bowler} over the ropes.`;
   }
-  return `${ball.batterRuns} ${ball.batterRuns === 1 ? "run" : "runs"}`;
+  return `${ball.striker} takes ${ball.batterRuns} ${ball.batterRuns === 1 ? "run" : "runs"} off ${ball.bowler}.`;
 }
 
 export function BallFeed({ balls }) {
   if (!balls || balls.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 text-center text-sm text-slate-400">
+      <div className="p-6 text-center text-sm text-slate-500">
         Waiting for the first ball to be bowled…
       </div>
     );
   }
 
   return (
-    <ul aria-label="Ball by ball feed" className="space-y-2">
+    <ul aria-label="Ball by ball feed" className="divide-y divide-slate-100">
       {balls.map((ball) => {
         const badge = getBallBadge(ball);
         return (
-          <li
-            key={ball.seq}
-            className="flex items-start gap-3 rounded-xl border border-slate-800/90 bg-slate-900/80 p-3"
-          >
-            <div className="flex shrink-0 flex-col items-center gap-1">
-              <span
-                className={`flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold ${badge.classes}`}
-              >
-                {badge.text}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-                {ball.over - 1}.{ball.ballInOver}
-              </span>
-            </div>
+          <li key={ball.seq} className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
+            <span className="mt-1 w-9 shrink-0 text-xs font-semibold text-slate-500 tabular-nums">
+              {ball.over - 1}.{ball.ballInOver}
+            </span>
+
+            <span
+              className={`mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${badge.classes}`}
+            >
+              {badge.text}
+            </span>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                <span className="truncate">
-                  {ball.bowler} to <strong className="text-slate-200">{ball.striker}</strong>
-                </span>
-                <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
-                  #{ball.seq}
-                </span>
-              </div>
-              <p className="mt-0.5 text-sm font-medium text-white">
+              <p className="text-sm font-medium text-slate-900">
                 {describeBall(ball)}
               </p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                <span>
+                  Match #{ball.matchNumber} • Inn {ball.innings}
+                </span>
+                <span>•</span>
+                <span className="text-slate-400 tabular-nums">#{ball.seq}</span>
+              </div>
               {ball.inningsEnded && (
-                <p className="mt-1 text-xs font-medium text-amber-300">
-                  End of Innings {ball.innings} ({ball.inningsEndReason?.replace(/_/g, " ")})
+                <p className="mt-1 text-xs font-semibold text-blue-700">
+                  Innings {ball.innings} ended ({ball.inningsEndReason?.replace(/_/g, " ")})
                 </p>
               )}
             </div>
