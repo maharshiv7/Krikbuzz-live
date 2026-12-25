@@ -247,4 +247,78 @@ describe("Fan chat API & WebSocket", () => {
     expect(ballMs).toBeLessThan(700);
     expect((await chatPromise).status).toBe(201);
   });
+
+  it("measures stage timings and only broadcasts to other clients after moderation passes", async () => {
+    const infoLogs = [];
+    const timings = [];
+    const timedService = new ChatService({
+      simulator,
+      logger: { info: (msg) => infoLogs.push(msg), warn: vi.fn(), error: vi.fn() },
+      onTiming: (t) => timings.push(t),
+      moderateFn: async (text) =>
+        moderateChatMessage(text, {
+          llmModerate: async () => {
+            await new Promise((r) => setTimeout(r, 80));
+            return text.includes("insult")
+              ? { allowed: false, reason: "Abuse" }
+              : { allowed: true, reason: "ok" };
+          },
+          logger: { warn: vi.fn() },
+        }),
+    });
+
+    const app2 = createApp({
+      jwtSecret: TEST_JWT_SECRET,
+      simulator,
+      chatService: timedService,
+    });
+    const srv2 = http.createServer(app2);
+    const hub2 = attachWebSocketServer({
+      server: srv2,
+      simulator,
+      chatService: timedService,
+      pingIntervalMs: 60_000,
+      logger: { error: vi.fn() },
+    });
+    await new Promise((r) => srv2.listen(0, "127.0.0.1", r));
+
+    const watcher = new WebSocket(`ws://127.0.0.1:${srv2.address().port}/ws?matchId=demo&since=0`);
+    openSockets.push(watcher);
+    const seenByWatcher = [];
+    watcher.on("message", (raw) => seenByWatcher.push(JSON.parse(raw.toString("utf8"))));
+    await new Promise((r) => watcher.once("open", r));
+
+    try {
+      const blockedRes = await request(app2)
+        .post("/api/matches/demo/chat")
+        .set("Authorization", `Bearer ${fan1Token}`)
+        .send({ text: "You are an insult" });
+      expect(blockedRes.status).toBe(422);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(seenByWatcher.filter((m) => m.type === "chat")).toHaveLength(0);
+
+      const okRes = await request(app2)
+        .post("/api/matches/demo/chat")
+        .set("Authorization", `Bearer ${fan1Token}`)
+        .send({ text: "What a yorker!" });
+      expect(okRes.status).toBe(201);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(seenByWatcher.filter((m) => m.type === "chat")).toHaveLength(1);
+
+      expect(timings).toHaveLength(2);
+      expect(timings[1]).toMatchObject({
+        status: "ok",
+        rateLimitMs: expect.any(Number),
+        wordListMs: expect.any(Number),
+        llmMs: expect.any(Number),
+        dbSaveMs: expect.any(Number),
+        broadcastMs: expect.any(Number),
+        totalMs: expect.any(Number),
+      });
+      expect(infoLogs.some((line) => line.includes("[chat] match=demo status=ok"))).toBe(true);
+    } finally {
+      await hub2.close();
+      await new Promise((r) => srv2.close(r));
+    }
+  });
 });

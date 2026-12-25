@@ -474,4 +474,119 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(input.value).toBe("");
     expect(within(chatList).getAllByRole("listitem")).toHaveLength(3);
   });
+
+  it("shows optimistic Sending... immediately, restores text on rejection, and never duplicates when WS beats HTTP", async () => {
+    localStorage.setItem(
+      "krikbuzz_session_v1",
+      JSON.stringify({
+        token: `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.sig`,
+        user: { id: "u1", name: "Virat Fan", role: "fan" },
+      })
+    );
+
+    const deferredPosts = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, opts) => {
+        if (url.includes("/api/matches/demo/balls")) {
+          return Promise.resolve({ ok: true, json: async () => ({ balls: makeInitialBalls() }) });
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return Promise.resolve({ ok: true, json: async () => ({ leaderboard: [] }) });
+        }
+        if (url.includes("/api/matches/demo/chat") && (!opts?.method || opts.method === "GET")) {
+          return Promise.resolve({ ok: true, json: async () => ({ messages: [] }) });
+        }
+        if (url.includes("/api/matches/demo/chat") && opts?.method === "POST") {
+          return new Promise((resolve) => {
+            deferredPosts.push({ body: JSON.parse(opts.body), resolve });
+          });
+        }
+        if (url.includes("/api/matches")) {
+          return Promise.resolve({ ok: true, json: async () => ({ matches: [makeInitialMatch()] }) });
+        }
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: "Not found" }) });
+      })
+    );
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+    });
+
+    const input = screen.getByLabelText("Fan chat message");
+
+    // 1. Send message -> appears immediately as "Sending..." while POST is still in flight.
+    fireEvent.change(input, { target: { value: "Class cover drive!" } });
+    act(() => {
+      fireEvent.submit(input.closest("form"));
+    });
+    expect(input.value).toBe("");
+    const chatList = screen.getByRole("list", { name: "Fan chat messages" });
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(1);
+    expect(chatList).toHaveTextContent("Class cover drive!");
+    expect(chatList).toHaveTextContent("Sending...");
+
+    // 2. WS delivers confirmed message BEFORE HTTP POST returns -> reconciles to 1 item, no "Sending...".
+    const confirmedMsg = {
+      type: "chat",
+      id: "server-101",
+      matchId: "demo",
+      userId: "u1",
+      name: "Virat Fan",
+      text: "Class cover drive!",
+      createdAt: "2026-12-25T10:02:00.000Z",
+    };
+    act(() => {
+      activeWs.emitMessage(confirmedMsg);
+    });
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(1);
+    expect(chatList).not.toHaveTextContent("Sending...");
+
+    // 3. HTTP POST resolves later -> still exactly 1 item (never duplicated).
+    await act(async () => {
+      deferredPosts[0].resolve({
+        ok: true,
+        status: 201,
+        json: async () => ({ message: confirmedMsg }),
+      });
+      await Promise.resolve();
+    });
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(1);
+
+    // 4. Send a message that gets rejected (422) -> shows "Sending..." first, then removed + restored to input.
+    fireEvent.change(input, { target: { value: "Rejected text" } });
+    act(() => {
+      fireEvent.submit(input.closest("form"));
+    });
+    expect(input.value).toBe("");
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(2);
+    expect(chatList).toHaveTextContent("Sending...");
+
+    await act(async () => {
+      deferredPosts[1].resolve({
+        ok: false,
+        status: 422,
+        json: async () => ({ error: "Blocked by moderator" }),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(1);
+    expect(chatList).not.toHaveTextContent("Rejected text");
+    expect(input.value).toBe("Rejected text");
+    expect(screen.getByRole("alert")).toHaveTextContent("Blocked by moderator");
+  });
 });

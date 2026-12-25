@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_LLM_TIMEOUT_MS,
   checkWordList,
   moderateChatMessage,
   parseChatInput,
@@ -83,5 +84,50 @@ describe("chat moderation and validation", () => {
     expect(slow.allowed).toBe(true);
     expect(slow.source).toBe("llm_fallback");
     expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("never skips the LLM when word list passes and enforces ~1.5s budget including fallback", async () => {
+    expect(DEFAULT_LLM_TIMEOUT_MS).toBe(1500);
+
+    // Even innocuous text that passes the word list must still call the LLM.
+    const llmSpy = vi.fn().mockResolvedValue({ allowed: true, reason: "ok" });
+    const clean = await moderateChatMessage("Great match today!", {
+      llmModerate: llmSpy,
+    });
+    expect(clean.allowed).toBe(true);
+    expect(clean.source).toBe("llm");
+    expect(llmSpy).toHaveBeenCalledTimes(1);
+
+    // Primary error + slow fallback stay bounded within the single ~1.5s budget.
+    const logger = { warn: vi.fn() };
+    let callCount = 0;
+    const hangingFetch = vi.fn((_url, { signal }) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve({ ok: false, status: 500 });
+      }
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError"))
+        );
+      });
+    });
+
+    const t0 = performance.now();
+    const res = await moderateChatMessage("Nice boundary!", {
+      env: { GROQ_API_KEY: "gsk_test", GEMINI_API_KEY: "AIzaTest" },
+      timeoutMs: 300,
+      fetchImpl: hangingFetch,
+      logger,
+    });
+    const elapsed = performance.now() - t0;
+
+    expect(res).toEqual({
+      allowed: true,
+      source: "llm_fallback",
+      reason: null,
+    });
+    expect(elapsed).toBeLessThan(600);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });

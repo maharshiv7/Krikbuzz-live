@@ -67,7 +67,6 @@ export default function App() {
   const { match, balls, inningsBalls } = matchState;
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
-  const [sendingChat, setSendingChat] = useState(false);
   const [chatError, setChatError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -165,6 +164,17 @@ export default function App() {
       if (prev.some((existing) => existing.id === chatMsg.id)) {
         return prev;
       }
+      const pendingIdx = prev.findIndex(
+        (existing) =>
+          existing.pending &&
+          existing.userId === chatMsg.userId &&
+          existing.text === chatMsg.text
+      );
+      if (pendingIdx !== -1) {
+        const next = prev.slice();
+        next[pendingIdx] = chatMsg;
+        return next;
+      }
       return [...prev, chatMsg].slice(-100);
     });
   }, []);
@@ -253,14 +263,27 @@ export default function App() {
   }
 
   async function handleSendChat(text) {
-    if (!token) {
+    if (!token || !user) {
       setAuthMode("login");
       setAuthModalOpen(true);
       return false;
     }
 
-    setSendingChat(true);
+    const tempId = `pending:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const optimistic = {
+      type: "chat",
+      id: tempId,
+      matchId: MATCH_ID,
+      userId: user.id,
+      name: user.name,
+      text,
+      pending: true,
+      createdAt: new Date().toISOString(),
+    };
+
     setChatError("");
+    setChatMessages((prev) => [...prev, optimistic].slice(-100));
+
     try {
       const res = await postChatMessage(
         MATCH_ID,
@@ -269,14 +292,24 @@ export default function App() {
         handleSessionExpired
       );
       if (res?.message) {
-        handleChatMessage(res.message);
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === res.message.id)) {
+            return prev.filter((m) => m.id !== tempId);
+          }
+          const idx = prev.findIndex((m) => m.id === tempId);
+          if (idx !== -1) {
+            const next = prev.slice();
+            next[idx] = res.message;
+            return next;
+          }
+          return [...prev, res.message].slice(-100);
+        });
       }
       return true;
     } catch (err) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== tempId));
       setChatError(err.message || "Could not send message");
       return false;
-    } finally {
-      setSendingChat(false);
     }
   }
 
@@ -561,7 +594,6 @@ export default function App() {
                   messages={chatMessages}
                   user={user}
                   currentUserId={user?.id}
-                  sending={sendingChat}
                   error={chatError}
                   onSend={handleSendChat}
                   onOpenAuth={() => {

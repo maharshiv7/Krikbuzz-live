@@ -6,7 +6,6 @@ export function ChatPanel({
   messages,
   user,
   currentUserId,
-  sending,
   error,
   onSend,
   onOpenAuth,
@@ -23,12 +22,13 @@ export function ChatPanel({
   async function handleSubmit(event) {
     event.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || sending) {
+    if (!trimmed) {
       return;
     }
+    setText("");
     const ok = await onSend(trimmed);
-    if (ok) {
-      setText("");
+    if (!ok) {
+      setText((current) => (current.trim().length === 0 ? trimmed : current));
     }
   }
 
@@ -77,13 +77,19 @@ export function ChatPanel({
                     <span className="truncate font-bold text-slate-900">
                       {msg.name}
                     </span>
-                    {msg.createdAt && (
-                      <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
-                        {new Date(msg.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                    {msg.pending ? (
+                      <span className="shrink-0 text-[10px] font-semibold text-blue-600">
+                        Sending...
                       </span>
+                    ) : (
+                      msg.createdAt && (
+                        <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
+                          {new Date(msg.createdAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )
                     )}
                   </div>
                   <p className="mt-0.5 break-words text-slate-700">{msg.text}</p>
@@ -118,15 +124,14 @@ export function ChatPanel({
               onChange={(e) => setText(e.target.value)}
               maxLength={MAX_CHAT_CHARS}
               placeholder="Cheer for your team…"
-              disabled={sending}
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400"
             />
             <button
               type="submit"
-              disabled={sending || text.trim().length === 0}
+              disabled={text.trim().length === 0}
               className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55"
             >
-              {sending ? "Sending…" : "Send"}
+              Send
             </button>
           </div>
           <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">

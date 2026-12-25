@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { ChatMessage, toPublicChatMessage } from "../models/ChatMessage.js";
 import { ChatRateLimit } from "../models/ChatRateLimit.js";
 import { AppError } from "../utils/AppError.js";
-import { moderateChatMessage } from "./moderation.js";
+import { checkWordList, moderateChatMessage } from "./moderation.js";
 
 export const DEFAULT_RATE_LIMIT_MAX = 5;
 export const DEFAULT_RATE_LIMIT_WINDOW_MS = 10_000;
@@ -19,6 +19,7 @@ export class ChatService extends EventEmitter {
     rateLimitWindowMs = DEFAULT_RATE_LIMIT_WINDOW_MS,
     recentLimit = DEFAULT_RECENT_CHAT_LIMIT,
     logger = console,
+    onTiming = null,
   }) {
     super();
     this._simulator = simulator;
@@ -29,6 +30,7 @@ export class ChatService extends EventEmitter {
     this._rateLimitWindowMs = rateLimitWindowMs;
     this._recentLimit = recentLimit;
     this._logger = logger;
+    this._onTiming = onTiming;
   }
 
   async consumeRateLimit(userId) {
@@ -104,17 +106,57 @@ export class ChatService extends EventEmitter {
   }
 
   async postMessage({ matchId, user, text }) {
+    const totalStart = performance.now();
     if (!this._simulator || !this._simulator.hasMatch(matchId)) {
       throw new AppError(404, "Match not found");
     }
 
+    const rateStart = performance.now();
     await this.consumeRateLimit(user._id);
+    const rateLimitMs = +(performance.now() - rateStart).toFixed(2);
 
-    const moderation = this._moderateFn
-      ? await this._moderateFn(text)
-      : await moderateChatMessage(text, { logger: this._logger });
+    let wordListMs = 0;
+    let llmMs = 0;
+    let moderation;
+
+    if (this._moderateFn) {
+      const wlStart = performance.now();
+      const wlResult = checkWordList(text);
+      wordListMs = +(performance.now() - wlStart).toFixed(2);
+      if (wlResult.blocked) {
+        moderation = { allowed: false, source: "wordlist", reason: wlResult.reason };
+      } else {
+        const llmStart = performance.now();
+        moderation = await this._moderateFn(text);
+        llmMs = +(performance.now() - llmStart).toFixed(2);
+      }
+    } else {
+      moderation = await moderateChatMessage(text, {
+        logger: this._logger,
+        onTiming: (t) => {
+          wordListMs = t.wordListMs;
+          llmMs = t.llmMs;
+        },
+      });
+    }
 
     if (!moderation.allowed) {
+      const totalMs = +(performance.now() - totalStart).toFixed(2);
+      const timing = {
+        matchId,
+        status: "blocked",
+        source: moderation.source || "unknown",
+        rateLimitMs,
+        wordListMs,
+        llmMs,
+        dbSaveMs: 0,
+        broadcastMs: 0,
+        totalMs,
+      };
+      this._onTiming?.(timing);
+      this._logger?.info?.(
+        `[chat] match=${matchId} status=blocked source=${timing.source} rateLimitMs=${rateLimitMs} wordListMs=${wordListMs} llmMs=${llmMs} dbSaveMs=0 broadcastMs=0 totalMs=${totalMs}`
+      );
       throw new AppError(
         422,
         moderation.reason || "Message blocked due to abusive content"
@@ -124,6 +166,7 @@ export class ChatService extends EventEmitter {
     const summary = this._simulator.getMatchSummary();
     const matchNumber = summary?.matchNumber ?? 1;
 
+    const saveStart = performance.now();
     const saved = await this._chatModel.create({
       matchId,
       matchNumber,
@@ -132,9 +175,29 @@ export class ChatService extends EventEmitter {
       text,
       createdAt: new Date(),
     });
+    const dbSaveMs = +(performance.now() - saveStart).toFixed(2);
 
     const publicMessage = toPublicChatMessage(saved);
+    const broadcastStart = performance.now();
     this.emit("chat", publicMessage);
+    const broadcastMs = +(performance.now() - broadcastStart).toFixed(2);
+    const totalMs = +(performance.now() - totalStart).toFixed(2);
+
+    const timing = {
+      matchId,
+      status: "ok",
+      source: moderation.source || "unknown",
+      rateLimitMs,
+      wordListMs,
+      llmMs,
+      dbSaveMs,
+      broadcastMs,
+      totalMs,
+    };
+    this._onTiming?.(timing);
+    this._logger?.info?.(
+      `[chat] match=${matchId} status=ok source=${timing.source} rateLimitMs=${rateLimitMs} wordListMs=${wordListMs} llmMs=${llmMs} dbSaveMs=${dbSaveMs} broadcastMs=${broadcastMs} totalMs=${totalMs}`
+    );
 
     return publicMessage;
   }
