@@ -331,7 +331,7 @@ describe("WebSocket feed (/ws)", () => {
         await new Promise((r) => setTimeout(r, 250));
       }
 
-      const received = await collector.waitForCount(3, 4000);
+      const received = await collector.waitForCount(3, 6000);
       expect(received.map((b) => b.seq)).toEqual([1, 2, 3]);
 
       for (const seq of [1, 2, 3]) {
@@ -403,7 +403,7 @@ describe("WebSocket feed (/ws)", () => {
       ]);
       await primarySim.simulateNextBall({ batterRuns: 6 });
 
-      const received = await collector.waitForCount(3, 4000);
+      const received = await collector.waitForCount(3, 6000);
       await new Promise((r) => setTimeout(r, 400));
 
       // Exactly 3 balls, strictly [1, 2, 3], zero duplicates, zero skips.

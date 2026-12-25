@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { createRequireAuth, requireRole } from "../middleware/auth.js";
+import { parsePredictionInput } from "../predictions/predictionRules.js";
 import { AppError } from "../utils/AppError.js";
 
 function parseSinceQuery(rawSince) {
@@ -19,7 +20,10 @@ function parseSinceQuery(rawSince) {
   return parsed;
 }
 
-export function createMatchesRouter(jwtSecret, { simulator = null } = {}) {
+export function createMatchesRouter(
+  jwtSecret,
+  { simulator = null, predictionService = null } = {}
+) {
   const router = Router();
   const requireAuth = createRequireAuth(jwtSecret);
 
@@ -62,6 +66,45 @@ export function createMatchesRouter(jwtSecret, { simulator = null } = {}) {
 
     const result = await simulator.simulateNextBall();
     return res.status(200).json(result);
+  });
+
+  router.post("/:id/predictions", requireAuth, async (req, res) => {
+    const { innings, over, bucket } = parsePredictionInput(req.body);
+
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!predictionService) {
+      throw new AppError(503, "Predictions service unavailable");
+    }
+
+    const prediction = await predictionService.placePrediction({
+      userId: req.user._id,
+      matchId: req.params.id,
+      innings,
+      over,
+      bucket,
+    });
+
+    res.status(201).json({ prediction });
+  });
+
+  router.get("/:id/leaderboard", async (req, res) => {
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!predictionService) {
+      return res.status(200).json({ leaderboard: [] });
+    }
+
+    const leaderboard = await predictionService.getLeaderboard(req.params.id);
+    if (leaderboard === null) {
+      throw new AppError(404, "Match not found");
+    }
+
+    return res.status(200).json({ leaderboard });
   });
 
   return router;

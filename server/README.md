@@ -34,7 +34,9 @@ Tests automatically use a separate database (`krikbuzz_live_test` by default, or
 | `GET` | `/api/matches` | Public | Lists matches with live scorecards |
 | `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{ balls: [...] }` with `seq > since` ascending |
 | `POST` | `/api/matches/:id/simulate` | Bearer (`admin`) | Bowls one ball immediately via the simulator queue |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Replays stored balls (`seq > since`), then streams live balls |
+| `POST` | `/api/matches/:id/predictions` | Bearer | Predicts next over runs bucket (`0-5`, `6-10`, `11+`) |
+| `GET` | `/api/matches/:id/leaderboard` | Public | Returns ranked prediction points per fan for the match |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Replays stored balls (`seq > since`), then streams live balls & `"leaderboard"` updates |
 
 ## Load Test
 

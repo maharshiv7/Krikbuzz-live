@@ -4,8 +4,10 @@ import { connectDb, disconnectDb } from "./config/db.js";
 import { loadEnv } from "./config/env.js";
 import { seedAdmin } from "./config/seedAdmin.js";
 import { Ball } from "./models/Ball.js";
+import { Prediction } from "./models/Prediction.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
+import { PredictionService } from "./predictions/predictionService.js";
 import { MatchSimulator } from "./simulator/matchSimulator.js";
 import { attachWebSocketServer } from "./ws/wsServer.js";
 
@@ -13,7 +15,12 @@ async function startServer() {
   const env = loadEnv();
 
   await connectDb(env.MONGODB_URI);
-  await Promise.all([User.init(), Ball.init(), SimulatorLock.init()]);
+  await Promise.all([
+    User.init(),
+    Ball.init(),
+    SimulatorLock.init(),
+    Prediction.init(),
+  ]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
     adminPassword: env.ADMIN_PASSWORD,
@@ -22,9 +29,17 @@ async function startServer() {
   const simulator = new MatchSimulator();
   await simulator.init();
 
-  const app = createApp({ jwtSecret: env.JWT_SECRET, simulator });
+  const predictionService = new PredictionService({ simulator });
+  predictionService.attach();
+  await predictionService.recoverUnscoredOvers();
+
+  const app = createApp({
+    jwtSecret: env.JWT_SECRET,
+    simulator,
+    predictionService,
+  });
   const server = http.createServer(app);
-  const wsHub = attachWebSocketServer({ server, simulator });
+  const wsHub = attachWebSocketServer({ server, simulator, predictionService });
 
   server.listen(env.PORT, () => {
     console.log(`Krikbuzz Live server listening on port ${env.PORT}`);
@@ -33,6 +48,8 @@ async function startServer() {
 
   const shutdown = async () => {
     await simulator.stop();
+    predictionService.detach();
+    await predictionService.flush();
     await wsHub.close();
     server.close(async () => {
       await disconnectDb();

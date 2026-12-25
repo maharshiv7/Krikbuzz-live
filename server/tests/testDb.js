@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { connectDb, disconnectDb, extractDbName } from "../src/config/db.js";
 import { loadEnv } from "../src/config/env.js";
 import { Ball } from "../src/models/Ball.js";
+import { Prediction } from "../src/models/Prediction.js";
 import { SimulatorLock } from "../src/models/SimulatorLock.js";
 import { User } from "../src/models/User.js";
 
@@ -48,7 +49,12 @@ function resolveTestDbConfig() {
 export async function connectTestDb() {
   const { env, testUri, testDbName } = resolveTestDbConfig();
   await connectDb(testUri, { dbName: testDbName });
-  await Promise.all([User.init(), Ball.init(), SimulatorLock.init()]);
+  await Promise.all([
+    User.init(),
+    Ball.init(),
+    SimulatorLock.init(),
+    Prediction.init(),
+  ]);
   return { env, testDbName: mongoose.connection.name };
 }
 
@@ -60,7 +66,11 @@ export async function clearTestUsers() {
 
 export async function clearTestBalls() {
   if (mongoose.connection.readyState === 1) {
-    await Promise.all([Ball.deleteMany({}), SimulatorLock.deleteMany({})]);
+    await Promise.all([
+      Ball.deleteMany({}),
+      SimulatorLock.deleteMany({}),
+      Prediction.deleteMany({}),
+    ]);
   }
 }
 

@@ -379,6 +379,10 @@ export class MatchSimulator extends EventEmitter {
     return run;
   }
 
+  enqueueExclusive(task) {
+    return this._enqueue(task);
+  }
+
   async _tickTimerBall() {
     return this._enqueue(async () => {
       const wasStandby = !this._hasLease;

@@ -38,6 +38,7 @@ function parseMatchIdParam(searchParams) {
 export function attachWebSocketServer({
   server,
   simulator,
+  predictionService = null,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
   maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
@@ -129,6 +130,42 @@ export function attachWebSocketServer({
       logger.info(
         `[ws] broadcast seq=${ball.seq} clients=${sentCount} broadcastMs=${broadcastMs}`
       );
+    }
+  }
+
+  function handleLeaderboard(event) {
+    if (clients.size === 0 || !event?.matchId) {
+      return;
+    }
+
+    const payload = JSON.stringify({
+      type: "leaderboard",
+      matchId: event.matchId,
+      leaderboard: event.leaderboard,
+    });
+
+    for (const client of Array.from(clients)) {
+      if (client.closed || !client.ready || client.matchId !== event.matchId) {
+        continue;
+      }
+      if (client.ws.readyState !== WebSocket.OPEN) {
+        removeClient(client);
+        continue;
+      }
+      if (client.ws.bufferedAmount > maxBufferedBytes) {
+        removeClient(client, {
+          terminate: true,
+          closeCode: WS_CLOSE_SLOW_CLIENT,
+          closeReason: "Client too slow",
+        });
+        continue;
+      }
+      try {
+        client.ws.send(payload);
+      } catch (error) {
+        logger.error("WebSocket leaderboard send failed:", error?.message || error);
+        removeClient(client, { terminate: true });
+      }
     }
   }
 
@@ -310,11 +347,17 @@ export function attachWebSocketServer({
   wss.on("connection", handleConnection);
   server.on("upgrade", handleUpgrade);
   simulator.on("ball", handleBall);
+  if (predictionService) {
+    predictionService.on("leaderboard", handleLeaderboard);
+  }
 
   function close() {
     clearInterval(pingTimer);
     server.off("upgrade", handleUpgrade);
     simulator.off("ball", handleBall);
+    if (predictionService) {
+      predictionService.off("leaderboard", handleLeaderboard);
+    }
 
     for (const client of Array.from(clients)) {
       removeClient(client, { terminate: true });
