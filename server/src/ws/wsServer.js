@@ -147,9 +147,6 @@ export function attachWebSocketServer({
       return;
     }
 
-    const latestSeq = simulator.getMatchSummary()?.lastSeq ?? 0;
-    const effectiveSince = requestedSince > latestSeq ? latestSeq : requestedSince;
-
     const client = {
       ws,
       matchId,
@@ -157,7 +154,7 @@ export function attachWebSocketServer({
       ready: false,
       closed: false,
       buffer: [],
-      lastSentSeq: effectiveSince,
+      lastSentSeq: 0,
     };
 
     // Register and start buffering live balls BEFORE querying the database.
@@ -176,6 +173,14 @@ export function attachWebSocketServer({
     });
 
     try {
+      const dbLatestSeq =
+        typeof simulator.getLatestSeq === "function"
+          ? await simulator.getLatestSeq(matchId)
+          : simulator.getMatchSummary()?.lastSeq ?? 0;
+      const effectiveSince =
+        requestedSince > dbLatestSeq ? dbLatestSeq : requestedSince;
+      client.lastSentSeq = effectiveSince;
+
       const history = await simulator.getBallsSince(matchId, effectiveSince);
       if (client.closed || ws.readyState !== WebSocket.OPEN) {
         removeClient(client);

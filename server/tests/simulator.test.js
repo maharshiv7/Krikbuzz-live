@@ -147,7 +147,8 @@ describe("Ball storage and MatchSimulator invariants", () => {
     expect(simulator.getMatchSummary().target).toBe(5);
     expect(simulator.getMatchSummary().lastSeq).toBe(10);
 
-    // Simulate a server restart with a brand new simulator instance.
+    // Simulate a server restart: old instance stops and releases lease.
+    await simulator.stop();
     const restarted = new MatchSimulator({
       matchId: DEMO_MATCH_ID,
       rng: () => 0.5,
@@ -167,6 +168,7 @@ describe("Ball storage and MatchSimulator invariants", () => {
     expect(chaseBall.ball.matchEnded).toBe(true);
 
     // Restart again right at match boundary.
+    await restarted.stop();
     const restartedAfterMatch = new MatchSimulator({
       matchId: DEMO_MATCH_ID,
       rng: () => 0.5,
@@ -177,6 +179,7 @@ describe("Ball storage and MatchSimulator invariants", () => {
     expect(match2Ball.ball.seq).toBe(12);
     expect(match2Ball.ball.matchNumber).toBe(2);
     expect(match2Ball.ball.innings).toBe(1);
+    await restartedAfterMatch.stop();
   });
 
   it("calculates chase target using matchNumber + innings so matches never mix", async () => {
@@ -358,6 +361,109 @@ describe("Ball storage and MatchSimulator invariants", () => {
 });
 
 describe("Matches API endpoints", () => {
+  it("allows only one simulator instance to hold the lease and resumes cleanly on handoff", async () => {
+    const simA = new MatchSimulator({ matchId: DEMO_MATCH_ID, leaseMs: 5000 });
+    const simB = new MatchSimulator({ matchId: DEMO_MATCH_ID, leaseMs: 5000 });
+    await Promise.all([simA.init(), simB.init()]);
+
+    const first = await simA.simulateNextBall({ batterRuns: 2 });
+    expect(first.ball.seq).toBe(1);
+
+    // simB cannot bowl while simA holds the lease.
+    await expect(simB.simulateNextBall({ batterRuns: 4 })).rejects.toThrow(/lease/i);
+    expect(await Ball.countDocuments({ matchId: DEMO_MATCH_ID })).toBe(1);
+
+    // simA releases the lease on shutdown; simB takes over and bowls seq 2.
+    await simA.stop();
+    const second = await simB.simulateNextBall({ batterRuns: 6 });
+    expect(second.ball.seq).toBe(2);
+
+    await simB.stop();
+  });
+
+  it("takes over within 3s when the lease owner crashes without releasing the lock", async () => {
+    const simA = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 1200,
+      intervalMs: 2500,
+      standbyPollMs: 200,
+    });
+    const simB = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 1200,
+      intervalMs: 2500,
+      standbyPollMs: 200,
+    });
+    await Promise.all([simA.init(), simB.init()]);
+
+    const first = await simA.simulateNextBall({ batterRuns: 1 });
+    const firstTs = Date.now();
+    expect(first.ball.seq).toBe(1);
+
+    // Simulate simA crashing (do NOT call releaseLease / stop).
+    simB.start();
+
+    try {
+      const takenOverBall = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error("Standby did not take over within 3s"));
+        }, 3000);
+        simB.on("ball", (ball) => {
+          if (ball.seq === 2) {
+            clearTimeout(timeout);
+            resolve(ball);
+          }
+        });
+      });
+
+      const gapMs = Date.now() - firstTs;
+      expect(takenOverBall.seq).toBe(2);
+      expect(gapMs).toBeLessThanOrEqual(3000);
+    } finally {
+      await simB.stop();
+    }
+  });
+
+  it("resyncs from DB on 11000 duplicate key instead of staying stuck at old seq", async () => {
+    const sim = new MatchSimulator({ matchId: DEMO_MATCH_ID, useLock: false });
+    await sim.init();
+
+    // Another writer inserts seq 1 directly into MongoDB.
+    await Ball.create({
+      type: "ball",
+      matchId: DEMO_MATCH_ID,
+      seq: 1,
+      matchNumber: 1,
+      innings: 1,
+      over: 1,
+      ballInOver: 1,
+      isLegal: true,
+      striker: "Aarav Kulkarni",
+      nonStriker: "Rohan Deshmukh",
+      bowler: "Samarth Hegde",
+      batterRuns: 4,
+      extras: 0,
+      extraType: null,
+      wicket: null,
+      inningsEnded: false,
+      inningsEndReason: null,
+      matchEnded: false,
+      timestamp: new Date(),
+    });
+
+    // Force a single stale attempt bypassing _syncFromDbIfBehindLocked to verify 11000 recovery.
+    const syncSpy = vi
+      .spyOn(sim, "_syncFromDbIfBehindLocked")
+      .mockResolvedValueOnce(sim.getMatchSummary());
+    await expect(sim.simulateNextBall({ batterRuns: 1 })).rejects.toMatchObject({ code: 11000 });
+    syncSpy.mockRestore();
+
+    // After 11000 recovery, sim's state is synced to seq 1 and the next ball is seq 2.
+    expect(sim.getMatchSummary().lastSeq).toBe(1);
+    const next = await sim.simulateNextBall({ batterRuns: 1 });
+    expect(next.ball.seq).toBe(2);
+  });
+
   it("returns list of matches with current score on GET /api/matches", async () => {
     await simulator.simulateNextBall({ batterRuns: 4 });
 
@@ -378,6 +484,16 @@ describe("Matches API endpoints", () => {
         runRate: 24,
       },
     });
+
+    // Also verify GET /api/matches resyncs if DB is ahead of in-memory state.
+    const staleSim = new MatchSimulator({ matchId: DEMO_MATCH_ID, useLock: false });
+    await staleSim.init();
+    await simulator.simulateNextBall({ batterRuns: 2 });
+    const staleApp = createApp({ jwtSecret: TEST_JWT_SECRET, simulator: staleSim });
+    const freshRes = await request(staleApp).get("/api/matches");
+    expect(freshRes.status).toBe(200);
+    expect(freshRes.body.matches[0].lastSeq).toBe(2);
+    expect(freshRes.body.matches[0].scorecard.runs).toBe(6);
   });
 
   it("filters balls ascending with since, defaults missing since to 0, rejects invalid since, and 404s unknown match", async () => {
@@ -426,5 +542,20 @@ describe("Matches API endpoints", () => {
     expect(adminRes.body.ball.type).toBe("ball");
     expect(adminRes.body.ball.matchId).toBe("demo");
     expect(adminRes.body.ball.seq).toBe(1);
+
+    // If another instance holds the lease, admin simulate cannot bypass it (409).
+    await simulator.releaseLease();
+    const otherSim = new MatchSimulator({ matchId: DEMO_MATCH_ID, leaseMs: 5000 });
+    await otherSim.init();
+    expect(await otherSim.acquireOrRenewLease()).toBe(true);
+
+    const blockedRes = await request(app)
+      .post("/api/matches/demo/simulate")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(blockedRes.status).toBe(409);
+    expect(blockedRes.body.error).toMatch(/lease/i);
+    expect(await Ball.countDocuments({ matchId: DEMO_MATCH_ID })).toBe(1);
+
+    await otherSim.stop();
   });
 });

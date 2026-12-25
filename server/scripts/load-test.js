@@ -194,7 +194,11 @@ async function main() {
       client.reconnecting = true;
       client.offline = true;
       client.disconnectedAtSeq = client.lastSeq;
-      client.ws?.close(1000, "Simulated disconnect");
+      if (client.ws) {
+        client.ws.removeAllListeners();
+        client.ws.on("error", () => {});
+        client.ws.close(1000, "Simulated disconnect");
+      }
     }
 
     await sleep(OFFLINE_MS);

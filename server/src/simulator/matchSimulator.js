@@ -1,5 +1,8 @@
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Ball, toPublicBall } from "../models/Ball.js";
+import { SimulatorLock } from "../models/SimulatorLock.js";
+import { AppError } from "../utils/AppError.js";
 import {
   advanceAfterInningsEnd,
   applyDelivery,
@@ -12,12 +15,19 @@ import { DEMO_MATCH_ID, DEMO_TEAMS } from "./teams.js";
 
 export const DEFAULT_BALL_INTERVAL_MS = 2500;
 export const DEFAULT_MAX_RETAINED_MATCHES = 3;
+export const DEFAULT_LEASE_MS = 2200;
+export const DEFAULT_STANDBY_POLL_MS = 350;
 
 export class MatchSimulator extends EventEmitter {
   constructor({
     matchId = DEMO_MATCH_ID,
     teams = DEMO_TEAMS,
     ballModel = Ball,
+    lockModel = SimulatorLock,
+    useLock = true,
+    leaseMs = DEFAULT_LEASE_MS,
+    standbyPollMs = DEFAULT_STANDBY_POLL_MS,
+    ownerId = crypto.randomUUID(),
     intervalMs = DEFAULT_BALL_INTERVAL_MS,
     maxRetainedMatches = DEFAULT_MAX_RETAINED_MATCHES,
     rng = Math.random,
@@ -27,6 +37,11 @@ export class MatchSimulator extends EventEmitter {
     this.matchId = matchId;
     this.teams = teams;
     this._ballModel = ballModel;
+    this._lockModel = lockModel;
+    this._useLock = useLock;
+    this._leaseMs = leaseMs;
+    this._standbyPollMs = standbyPollMs;
+    this.ownerId = ownerId;
     this.intervalMs = intervalMs;
     this.maxRetainedMatches = maxRetainedMatches;
     this._rng = rng;
@@ -34,7 +49,10 @@ export class MatchSimulator extends EventEmitter {
 
     this._state = null;
     this._lastBall = null;
+    this._lastEmittedSeq = 0;
     this._timer = null;
+    this._leaseTimer = null;
+    this._hasLease = false;
     this._running = false;
     this._queue = Promise.resolve();
   }
@@ -43,7 +61,113 @@ export class MatchSimulator extends EventEmitter {
     return matchId === this.matchId;
   }
 
-  async init() {
+  async acquireOrRenewLease() {
+    if (!this._useLock || !this._lockModel) {
+      return true;
+    }
+
+    const now = new Date();
+    const leaseUntil = new Date(now.getTime() + this._leaseMs);
+
+    try {
+      const lock = await this._lockModel.findOneAndUpdate(
+        {
+          matchId: this.matchId,
+          $or: [{ ownerId: this.ownerId }, { leaseUntil: { $lte: now } }],
+        },
+        {
+          $set: {
+            ownerId: this.ownerId,
+            leaseUntil,
+          },
+          $setOnInsert: {
+            matchId: this.matchId,
+          },
+        },
+        {
+          upsert: true,
+          returnDocument: "after",
+        }
+      );
+
+      const acquired = lock?.ownerId === this.ownerId;
+      this._hasLease = acquired;
+      return acquired;
+    } catch (error) {
+      // Duplicate key (11000) means another instance won the initial upsert race.
+      if (error?.code === 11000) {
+        this._hasLease = false;
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async releaseLease() {
+    this._hasLease = false;
+    if (!this._useLock || !this._lockModel) {
+      return;
+    }
+    try {
+      await this._lockModel.deleteOne({
+        matchId: this.matchId,
+        ownerId: this.ownerId,
+      });
+    } catch (error) {
+      this._logger.error(
+        `Failed to release simulator lease for "${this.matchId}":`,
+        error?.message || error
+      );
+    }
+  }
+
+  async getLatestSeq(matchId = this.matchId) {
+    if (!this.hasMatch(matchId)) {
+      return null;
+    }
+    const latest = await this._ballModel
+      .findOne({ matchId })
+      .sort({ seq: -1 })
+      .select("seq")
+      .lean();
+    return latest?.seq ?? 0;
+  }
+
+  async syncFromDbIfBehind({ emitNewBalls = true } = {}) {
+    return this._enqueue(() => this._syncFromDbIfBehindLocked({ emitNewBalls }));
+  }
+
+  async _syncFromDbIfBehindLocked({ emitNewBalls = true } = {}) {
+    if (!this._state) {
+      await this.init();
+      return this.getMatchSummary();
+    }
+
+    const dbLatestSeq = await this.getLatestSeq(this.matchId);
+    if (dbLatestSeq <= this._state.seq) {
+      return this.getMatchSummary();
+    }
+
+    const sinceSeq = Math.max(this._state.seq, this._lastEmittedSeq);
+    const newBalls = emitNewBalls
+      ? await this.getBallsSince(this.matchId, sinceSeq)
+      : null;
+
+    await this.init({ updateEmittedSeq: false });
+
+    if (newBalls && newBalls.length > 0) {
+      for (const ball of newBalls) {
+        if (ball.seq > this._lastEmittedSeq) {
+          this._lastEmittedSeq = ball.seq;
+          this.emit("ball", ball);
+        }
+      }
+    }
+
+    return this.getMatchSummary();
+  }
+
+  async init({ updateEmittedSeq = true } = {}) {
     const latest = await this._ballModel
       .findOne({ matchId: this.matchId })
       .sort({ seq: -1 })
@@ -56,6 +180,9 @@ export class MatchSimulator extends EventEmitter {
         rng: this._rng,
       });
       this._lastBall = null;
+      if (updateEmittedSeq) {
+        this._lastEmittedSeq = Math.max(this._lastEmittedSeq, 0);
+      }
       return this.getMatchSummary();
     }
 
@@ -102,6 +229,9 @@ export class MatchSimulator extends EventEmitter {
       ? advanceAfterInningsEnd(rebuilt, this.teams, this._rng)
       : rebuilt;
     this._lastBall = toPublicBall(latest);
+    if (updateEmittedSeq) {
+      this._lastEmittedSeq = Math.max(this._lastEmittedSeq, this._state.seq);
+    }
 
     return this.getMatchSummary();
   }
@@ -111,15 +241,41 @@ export class MatchSimulator extends EventEmitter {
       return;
     }
     this._running = true;
-    this._scheduleNext(this.intervalMs);
+
+    if (this._useLock) {
+      const renewEveryMs = Math.max(200, Math.floor(this._leaseMs / 3));
+      this._leaseTimer = setInterval(async () => {
+        if (!this._running || !this._hasLease) {
+          return;
+        }
+        try {
+          await this.acquireOrRenewLease();
+        } catch (error) {
+          this._logger.error(
+            `Lease renewal failed for "${this.matchId}":`,
+            error?.message || error
+          );
+        }
+      }, renewEveryMs);
+      if (typeof this._leaseTimer.unref === "function") {
+        this._leaseTimer.unref();
+      }
+    }
+
+    this._scheduleNext(this._hasLease ? this.intervalMs : this._standbyPollMs);
   }
 
-  stop() {
+  async stop() {
     this._running = false;
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
     }
+    if (this._leaseTimer) {
+      clearInterval(this._leaseTimer);
+      this._leaseTimer = null;
+    }
+    await this.releaseLease();
   }
 
   _scheduleNext(delayMs) {
@@ -133,8 +289,10 @@ export class MatchSimulator extends EventEmitter {
       }
 
       const startedAt = Date.now();
+      let bowled = false;
       try {
-        await this.simulateNextBall();
+        const result = await this._tickTimerBall();
+        bowled = result !== null;
       } catch (error) {
         this._logger.error(
           `Simulator tick failed for match "${this.matchId}":`,
@@ -142,9 +300,24 @@ export class MatchSimulator extends EventEmitter {
         );
       }
 
-      const elapsed = Date.now() - startedAt;
-      const nextDelay = Math.max(0, this.intervalMs - elapsed);
-      this._scheduleNext(nextDelay);
+      if (!this._running) {
+        return;
+      }
+
+      if (bowled) {
+        const elapsed = Date.now() - startedAt;
+        this._scheduleNext(Math.max(0, this.intervalMs - elapsed));
+        return;
+      }
+
+      if (this._hasLease && this._lastBall?.timestamp) {
+        const sinceLastMs = Date.now() - new Date(this._lastBall.timestamp).getTime();
+        const remainingMs = Math.max(0, this.intervalMs - sinceLastMs);
+        this._scheduleNext(remainingMs);
+        return;
+      }
+
+      this._scheduleNext(this._standbyPollMs);
     }, delayMs);
 
     if (typeof this._timer.unref === "function") {
@@ -158,39 +331,90 @@ export class MatchSimulator extends EventEmitter {
     return run;
   }
 
-  async simulateNextBall(customDelivery = null) {
+  async _tickTimerBall() {
     return this._enqueue(async () => {
-      if (!this._state) {
-        await this.init();
+      const wasStandby = !this._hasLease;
+      const hasLease = await this.acquireOrRenewLease();
+      if (!hasLease) {
+        await this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+        return null;
       }
 
-      const activeState = this._state.inningsEnded
-        ? advanceAfterInningsEnd(this._state, this.teams, this._rng)
-        : this._state;
+      // Just took over from a crashed/stopped owner: sync and check if it's time to bowl.
+      if (wasStandby) {
+        await this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+        if (this._lastBall?.timestamp) {
+          const sinceLastMs = Date.now() - new Date(this._lastBall.timestamp).getTime();
+          if (sinceLastMs < this.intervalMs) {
+            return null;
+          }
+        }
+      }
 
-      const delivery = customDelivery ?? generateDelivery(activeState, this._rng);
-      const { nextState, ballRecord } = applyDelivery(activeState, delivery, {
-        rng: this._rng,
-      });
-
-      // Save first; only commit state and emit after persistence succeeds.
-      const savedDoc = await this._ballModel.create(ballRecord);
-      const publicBall = toPublicBall(savedDoc);
-
-      this._state = nextState.inningsEnded
-        ? advanceAfterInningsEnd(nextState, this.teams, this._rng)
-        : nextState;
-      this._lastBall = publicBall;
-
-      this.emit("ball", publicBall);
-
-      await this.pruneOldMatches(publicBall.matchNumber);
-
-      return {
-        ball: publicBall,
-        match: this.getMatchSummary(),
-      };
+      return this._bowlOneBallLocked(null);
     });
+  }
+
+  async simulateNextBall(customDelivery = null, { requireLease = true } = {}) {
+    return this._enqueue(async () => {
+      if (requireLease) {
+        const hasLease = await this.acquireOrRenewLease();
+        if (!hasLease) {
+          await this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+          throw new AppError(
+            409,
+            `Another server instance currently holds the simulator lease for "${this.matchId}".`
+          );
+        }
+      }
+      return this._bowlOneBallLocked(customDelivery);
+    });
+  }
+
+  async _bowlOneBallLocked(customDelivery = null) {
+    if (!this._state) {
+      await this.init();
+    } else {
+      await this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+    }
+
+    const activeState = this._state.inningsEnded
+      ? advanceAfterInningsEnd(this._state, this.teams, this._rng)
+      : this._state;
+
+    const delivery = customDelivery ?? generateDelivery(activeState, this._rng);
+    const { nextState, ballRecord } = applyDelivery(activeState, delivery, {
+      rng: this._rng,
+    });
+
+    let savedDoc;
+    try {
+      // Save first; only commit state and emit after persistence succeeds.
+      savedDoc = await this._ballModel.create(ballRecord);
+    } catch (error) {
+      if (error?.code === 11000) {
+        // Re-sync immediately so this instance never stays frozen behind DB.
+        await this.init();
+      }
+      throw error;
+    }
+
+    const publicBall = toPublicBall(savedDoc);
+
+    this._state = nextState.inningsEnded
+      ? advanceAfterInningsEnd(nextState, this.teams, this._rng)
+      : nextState;
+    this._lastBall = publicBall;
+    this._lastEmittedSeq = Math.max(this._lastEmittedSeq, publicBall.seq);
+
+    this.emit("ball", publicBall);
+
+    await this.pruneOldMatches(publicBall.matchNumber);
+
+    return {
+      ball: publicBall,
+      match: this.getMatchSummary(),
+    };
   }
 
   async pruneOldMatches(currentMatchNumber) {
@@ -251,6 +475,11 @@ export class MatchSimulator extends EventEmitter {
 
   listMatches() {
     const summary = this.getMatchSummary();
+    return summary ? [summary] : [];
+  }
+
+  async listMatchesFresh() {
+    const summary = await this.syncFromDbIfBehind();
     return summary ? [summary] : [];
   }
 

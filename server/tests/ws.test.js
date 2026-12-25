@@ -263,6 +263,158 @@ describe("WebSocket feed (/ws)", () => {
     expect(received.map((b) => b.seq)).toEqual([3]);
   });
 
+  it("clamps since against DB latest seq (not stale memory) so reconnecting clients never get duplicates", async () => {
+    // Seed 5 balls via a separate simulator so the WS simulator's in-memory lastSeq is stale (0).
+    const writerSim = new MatchSimulator({ matchId: DEMO_MATCH_ID, useLock: false, rng: () => 0.5 });
+    await writerSim.init();
+    for (let i = 0; i < 5; i += 1) {
+      await writerSim.simulateNextBall({ batterRuns: 1 });
+    }
+
+    expect(simulator.getMatchSummary().lastSeq).toBe(0);
+
+    const ws = connectWs("?matchId=demo&since=3");
+    const collector = createMessageCollector(ws);
+    await waitForOpen(ws);
+
+    const replayed = await collector.waitForCount(2);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(collector.messages.map((b) => b.seq)).toEqual([4, 5]);
+    expect(replayed.map((b) => b.seq)).toEqual([4, 5]);
+  });
+
+  it("standby instance without the lock forwards new balls in order to its WS clients within 1s", async () => {
+    const primarySim = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 5000,
+      rng: () => 0.5,
+    });
+    const standbySim = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 5000,
+      intervalMs: 2500,
+      standbyPollMs: 150,
+      rng: () => 0.5,
+    });
+    await Promise.all([primarySim.init(), standbySim.init()]);
+    expect(await primarySim.acquireOrRenewLease()).toBe(true);
+
+    const standbyApp = createApp({ jwtSecret: TEST_JWT_SECRET, simulator: standbySim });
+    const standbyServer = http.createServer(standbyApp);
+    const standbyHub = attachWebSocketServer({
+      server: standbyServer,
+      simulator: standbySim,
+      pingIntervalMs: 60_000,
+      logger: { error: vi.fn() },
+    });
+    await new Promise((r) => standbyServer.listen(0, "127.0.0.1", r));
+    const standbyPort = standbyServer.address().port;
+
+    standbySim.start();
+
+    try {
+      const ws = trackSocket(new WebSocket(`ws://127.0.0.1:${standbyPort}/ws?matchId=demo&since=0`));
+      const arrivalTimes = new Map();
+      const collector = createMessageCollector(ws);
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString("utf8"));
+        arrivalTimes.set(msg.seq, Date.now());
+      });
+      await waitForOpen(ws);
+
+      const bowlTimes = new Map();
+      for (let i = 1; i <= 3; i += 1) {
+        const res = await primarySim.simulateNextBall({ batterRuns: i });
+        bowlTimes.set(res.ball.seq, Date.now());
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      const received = await collector.waitForCount(3, 4000);
+      expect(received.map((b) => b.seq)).toEqual([1, 2, 3]);
+
+      for (const seq of [1, 2, 3]) {
+        const latency = arrivalTimes.get(seq) - bowlTimes.get(seq);
+        expect(latency).toBeLessThan(1000);
+      }
+    } finally {
+      await standbySim.stop();
+      await standbyHub.close();
+      await new Promise((r) => standbyServer.close(r));
+      await primarySim.stop();
+    }
+  });
+
+  it("delivers every ball exactly once in order even when GET /api/matches and concurrent syncs run on standby", async () => {
+    const primarySim = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 5000,
+      rng: () => 0.5,
+    });
+    const standbySim = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      leaseMs: 5000,
+      intervalMs: 2500,
+      standbyPollMs: 300,
+      rng: () => 0.5,
+    });
+    await Promise.all([primarySim.init(), standbySim.init()]);
+    expect(await primarySim.acquireOrRenewLease()).toBe(true);
+
+    const standbyApp = createApp({ jwtSecret: TEST_JWT_SECRET, simulator: standbySim });
+    const standbyServer = http.createServer(standbyApp);
+    const standbyHub = attachWebSocketServer({
+      server: standbyServer,
+      simulator: standbySim,
+      pingIntervalMs: 60_000,
+      logger: { error: vi.fn() },
+    });
+    await new Promise((r) => standbyServer.listen(0, "127.0.0.1", r));
+    const standbyPort = standbyServer.address().port;
+    const standbyHttpBase = `http://127.0.0.1:${standbyPort}`;
+
+    try {
+      const ws = trackSocket(
+        new WebSocket(`ws://127.0.0.1:${standbyPort}/ws?matchId=demo&since=0`)
+      );
+      const collector = createMessageCollector(ws);
+      await waitForOpen(ws);
+
+      // Primary bowls ball 1, then GET /api/matches + concurrent syncs hit standby BEFORE standby poll.
+      await primarySim.simulateNextBall({ batterRuns: 1 });
+
+      const [matchesRes1, matchesRes2] = await Promise.all([
+        fetch(`${standbyHttpBase}/api/matches`),
+        fetch(`${standbyHttpBase}/api/matches`),
+        standbySim.syncFromDbIfBehind(),
+      ]);
+      expect(matchesRes1.status).toBe(200);
+      expect(matchesRes2.status).toBe(200);
+      const matchesJson = await matchesRes1.json();
+      expect(matchesJson.matches[0].lastSeq).toBe(1);
+
+      // Now start standby polling and bowl ball 2 + concurrent GET /api/matches.
+      standbySim.start();
+      await primarySim.simulateNextBall({ batterRuns: 4 });
+      await Promise.all([
+        fetch(`${standbyHttpBase}/api/matches`),
+        standbySim.syncFromDbIfBehind(),
+      ]);
+      await primarySim.simulateNextBall({ batterRuns: 6 });
+
+      const received = await collector.waitForCount(3, 4000);
+      await new Promise((r) => setTimeout(r, 400));
+
+      // Exactly 3 balls, strictly [1, 2, 3], zero duplicates, zero skips.
+      expect(collector.messages.map((b) => b.seq)).toEqual([1, 2, 3]);
+      expect(received.map((b) => b.seq)).toEqual([1, 2, 3]);
+    } finally {
+      await standbySim.stop();
+      await standbyHub.close();
+      await new Promise((r) => standbyServer.close(r));
+      await primarySim.stop();
+    }
+  });
+
   it("closes with clear error codes and reasons for invalid inputs and unknown match", async () => {
     const cases = [
       { query: "", code: WS_CLOSE_BAD_REQUEST },

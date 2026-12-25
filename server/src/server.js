@@ -4,6 +4,7 @@ import { connectDb, disconnectDb } from "./config/db.js";
 import { loadEnv } from "./config/env.js";
 import { seedAdmin } from "./config/seedAdmin.js";
 import { Ball } from "./models/Ball.js";
+import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
 import { MatchSimulator } from "./simulator/matchSimulator.js";
 import { attachWebSocketServer } from "./ws/wsServer.js";
@@ -12,7 +13,7 @@ async function startServer() {
   const env = loadEnv();
 
   await connectDb(env.MONGODB_URI);
-  await Promise.all([User.init(), Ball.init()]);
+  await Promise.all([User.init(), Ball.init(), SimulatorLock.init()]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
     adminPassword: env.ADMIN_PASSWORD,
@@ -31,7 +32,7 @@ async function startServer() {
   });
 
   const shutdown = async () => {
-    simulator.stop();
+    await simulator.stop();
     await wsHub.close();
     server.close(async () => {
       await disconnectDb();

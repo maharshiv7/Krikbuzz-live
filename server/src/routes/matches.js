@@ -23,8 +23,12 @@ export function createMatchesRouter(jwtSecret, { simulator = null } = {}) {
   const router = Router();
   const requireAuth = createRequireAuth(jwtSecret);
 
-  router.get("/", (_req, res) => {
-    const matches = simulator ? simulator.listMatches() : [];
+  router.get("/", async (_req, res) => {
+    const matches = simulator
+      ? typeof simulator.listMatchesFresh === "function"
+        ? await simulator.listMatchesFresh()
+        : simulator.listMatches()
+      : [];
     res.status(200).json({ matches });
   });
 
