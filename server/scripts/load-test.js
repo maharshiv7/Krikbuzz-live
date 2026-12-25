@@ -1,9 +1,34 @@
 import WebSocket from "ws";
 
-const rawServerUrl = process.argv[2];
+function parseCliArgs(argv) {
+  let serverUrl = null;
+  let durationSec = null;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--duration") {
+      const next = argv[i + 1];
+      durationSec = Number(next);
+      i += 1;
+    } else if (arg.startsWith("--duration=")) {
+      durationSec = Number(arg.slice("--duration=".length));
+    } else if (!arg.startsWith("-") && !serverUrl) {
+      serverUrl = arg;
+    }
+  }
+
+  return { serverUrl, durationSec };
+}
+
+const { serverUrl: rawServerUrl, durationSec } = parseCliArgs(process.argv.slice(2));
 if (!rawServerUrl) {
-  console.error("Usage: node scripts/load-test.js <serverUrl>");
-  console.error("Example: node scripts/load-test.js http://localhost:4000");
+  console.error("Usage: node scripts/load-test.js <serverUrl> [--duration <seconds>]");
+  console.error("Example: node scripts/load-test.js https://example.onrender.com --duration 180");
+  process.exit(1);
+}
+
+if (durationSec !== null && (!Number.isFinite(durationSec) || durationSec <= 0)) {
+  console.error("Invalid --duration value. Must be a positive number of seconds.");
   process.exit(1);
 }
 
@@ -14,7 +39,10 @@ const BALLS_BEFORE_DISCONNECT = Number(process.env.BALLS_BEFORE_DISCONNECT || 2)
 const OFFLINE_MS = Number(process.env.OFFLINE_MS || 3400);
 const BALLS_AFTER_RECONNECT = Number(process.env.BALLS_AFTER_RECONNECT || 2);
 const MAX_ALLOWED_GAP_MS = 1000;
-const OVERALL_TIMEOUT_MS = Number(process.env.TIMEOUT_MS || 60_000);
+const DURATION_MS = durationSec !== null ? durationSec * 1000 : null;
+const OVERALL_TIMEOUT_MS = DURATION_MS
+  ? DURATION_MS + 30_000
+  : Number(process.env.TIMEOUT_MS || 60_000);
 
 function normalizeUrls(input) {
   const parsed = new URL(input);
@@ -45,12 +73,27 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function summarizeNumbers(values) {
+  if (values.length === 0) {
+    return { min: 0, p50: 0, max: 0 };
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    min: sorted[0],
+    p50: sorted[Math.floor(sorted.length / 2)],
+    max: sorted[sorted.length - 1],
+  };
+}
+
 async function main() {
   const { originHttp, originWs } = normalizeUrls(rawServerUrl);
   const startSeq = await fetchCurrentSeq(originHttp);
+  const testStartMs = Date.now();
 
   console.log(
-    `Starting load test against ${originWs} (match="${MATCH_ID}", startSeq=${startSeq}, clients=${TOTAL_CLIENTS}, reconnecting=${RECONNECT_CLIENTS})`
+    `Starting load test against ${originWs} (match="${MATCH_ID}", startSeq=${startSeq}, clients=${TOTAL_CLIENTS}, reconnecting=${RECONNECT_CLIENTS}${
+      DURATION_MS ? `, duration=${durationSec}s` : ""
+    })`
   );
 
   const clientStates = Array.from({ length: TOTAL_CLIENTS }, (_, index) => ({
@@ -66,42 +109,35 @@ async function main() {
     duplicates: 0,
     outOfOrder: 0,
     errors: 0,
-    // Track offline seq window so catch-up replay does not skew live fanout gap.
-    disconnectedAtSeq: null,
+    initialConnectStartMs: null,
+    initialOpenedAtMs: null,
+    initialConnectMs: null,
+    reconnectStartMs: null,
+    reconnectOpenedAtMs: null,
+    reconnectConnectMs: null,
+    reconnectCatchupMs: null,
     reconnectedReplayUntilSeq: null,
-    liveArrivals: new Map(),
+    arrivals: new Map(),
   }));
 
   let maxObservedSeq = startSeq;
   let disconnectTriggered = false;
   let reconnectCompletedAtSeq = null;
+  let durationElapsed = DURATION_MS === null;
   let testDone = false;
   let doneResolve;
   const donePromise = new Promise((resolve) => {
     doneResolve = resolve;
   });
 
-  const liveFanout = new Map(); // seq -> { first: number, last: number, count: number }
-
-  function recordLiveArrival(seq, ts) {
-    const entry = liveFanout.get(seq);
-    if (!entry) {
-      liveFanout.set(seq, { first: ts, last: ts, count: 1 });
-    } else {
-      entry.first = Math.min(entry.first, ts);
-      entry.last = Math.max(entry.last, ts);
-      entry.count += 1;
-    }
-  }
-
   function maybeFinish() {
-    if (testDone || reconnectCompletedAtSeq === null) {
+    if (testDone || reconnectCompletedAtSeq === null || !durationElapsed) {
       return;
     }
-    const targetEndSeq = reconnectCompletedAtSeq + BALLS_AFTER_RECONNECT;
-    if (maxObservedSeq < targetEndSeq) {
-      return;
-    }
+    const targetEndSeq = Math.max(
+      maxObservedSeq,
+      reconnectCompletedAtSeq + BALLS_AFTER_RECONNECT
+    );
     const allCaughtUp = clientStates.every((c) => !c.offline && c.lastSeq >= targetEndSeq);
     if (allCaughtUp) {
       testDone = true;
@@ -111,15 +147,28 @@ async function main() {
 
   function openClient(client, sinceSeq, isReconnect = false) {
     const url = `${originWs}/ws?matchId=${encodeURIComponent(MATCH_ID)}&since=${sinceSeq}`;
+    const connectStartMs = Date.now();
+    if (isReconnect) {
+      client.reconnectStartMs = connectStartMs;
+    } else {
+      client.initialConnectStartMs = connectStartMs;
+    }
+
     const ws = new WebSocket(url);
     client.ws = ws;
 
     ws.on("open", () => {
+      const openedAtMs = Date.now();
       if (isReconnect) {
         client.offline = false;
         client.reconnecting = false;
         client.reconnected = true;
+        client.reconnectOpenedAtMs = openedAtMs;
+        client.reconnectConnectMs = openedAtMs - client.reconnectStartMs;
         client.reconnectedReplayUntilSeq = maxObservedSeq;
+      } else {
+        client.initialOpenedAtMs = openedAtMs;
+        client.initialConnectMs = openedAtMs - client.initialConnectStartMs;
       }
     });
 
@@ -159,9 +208,24 @@ async function main() {
 
       const isCatchUpReplay =
         client.reconnectedReplayUntilSeq !== null && seq <= client.reconnectedReplayUntilSeq;
-      if (!isCatchUpReplay) {
-        client.liveArrivals.set(seq, receivedAt);
-        recordLiveArrival(seq, receivedAt);
+
+      if (
+        isCatchUpReplay &&
+        client.reconnectOpenedAtMs !== null &&
+        seq === client.reconnectedReplayUntilSeq
+      ) {
+        client.reconnectCatchupMs = receivedAt - client.reconnectOpenedAtMs;
+      }
+
+      if (!client.arrivals.has(seq)) {
+        const currentOpenedAt = client.reconnected
+          ? client.reconnectOpenedAtMs
+          : client.initialOpenedAtMs;
+        client.arrivals.set(seq, {
+          ts: receivedAt,
+          openedAtMs: currentOpenedAt,
+          isReconnectReplay: isCatchUpReplay,
+        });
       }
 
       if (!disconnectTriggered && maxObservedSeq >= startSeq + BALLS_BEFORE_DISCONNECT) {
@@ -193,7 +257,6 @@ async function main() {
     for (const client of victims) {
       client.reconnecting = true;
       client.offline = true;
-      client.disconnectedAtSeq = client.lastSeq;
       if (client.ws) {
         client.ws.removeAllListeners();
         client.ws.on("error", () => {});
@@ -210,8 +273,7 @@ async function main() {
       openClient(client, client.lastSeq, true);
     }
 
-    // Wait briefly for reconnect handshakes to settle, then mark target seq.
-    const waitDeadline = Date.now() + 5000;
+    const waitDeadline = Date.now() + 10_000;
     while (Date.now() < waitDeadline && victims.some((c) => !c.reconnected)) {
       await sleep(50);
     }
@@ -221,6 +283,13 @@ async function main() {
 
   for (const client of clientStates) {
     openClient(client, startSeq, false);
+  }
+
+  if (DURATION_MS !== null) {
+    setTimeout(() => {
+      durationElapsed = true;
+      maybeFinish();
+    }, DURATION_MS).unref?.();
   }
 
   const timeoutHandle = setTimeout(() => {
@@ -233,7 +302,6 @@ async function main() {
   const targetEndSeq = await donePromise;
   clearTimeout(timeoutHandle);
 
-  // Brief grace period to surface any late duplicate/out-of-order messages.
   await sleep(400);
 
   for (const client of clientStates) {
@@ -266,19 +334,62 @@ async function main() {
     }
   }
 
-  let maxGapMs = 0;
-  let maxGapSeq = null;
+  let maxLiveGapMs = 0;
+  let maxLiveGapSeq = null;
+  const seqRows = [];
+
   for (const seq of expectedSeqs) {
-    const stats = liveFanout.get(seq);
-    if (!stats || stats.count === 0) {
+    const entries = [];
+    for (const client of clientStates) {
+      const arr = client.arrivals.get(seq);
+      if (arr) {
+        entries.push({ clientId: client.id, ...arr });
+      }
+    }
+
+    if (entries.length === 0) {
       continue;
     }
-    const gap = stats.last - stats.first;
-    if (gap > maxGapMs) {
-      maxGapMs = gap;
-      maxGapSeq = seq;
+
+    const firstAllTs = Math.min(...entries.map((e) => e.ts));
+    const lastAllTs = Math.max(...entries.map((e) => e.ts));
+
+    // A live ball counts only for clients already open when it was first broadcast
+    // and not catching up from a reconnect replay.
+    const liveEntries = entries.filter(
+      (e) => !e.isReconnectReplay && e.openedAtMs !== null && e.openedAtMs <= firstAllTs
+    );
+    const replayEntries = entries.filter((e) => !liveEntries.includes(e));
+
+    const liveGapMs =
+      liveEntries.length > 0
+        ? Math.max(...liveEntries.map((e) => e.ts)) - Math.min(...liveEntries.map((e) => e.ts))
+        : 0;
+    const allGapMs = lastAllTs - firstAllTs;
+
+    if (liveGapMs > maxLiveGapMs) {
+      maxLiveGapMs = liveGapMs;
+      maxLiveGapSeq = seq;
     }
+
+    seqRows.push({
+      seq,
+      liveCount: liveEntries.length,
+      replayCount: replayEntries.length,
+      liveGapMs,
+      allGapMs,
+    });
   }
+
+  const initialConnectStats = summarizeNumbers(
+    clientStates.map((c) => c.initialConnectMs).filter((v) => v !== null)
+  );
+  const reconnectConnectStats = summarizeNumbers(
+    clientStates.map((c) => c.reconnectConnectMs).filter((v) => v !== null)
+  );
+  const reconnectCatchupStats = summarizeNumbers(
+    clientStates.map((c) => c.reconnectCatchupMs).filter((v) => v !== null)
+  );
 
   const timedOut = targetEndSeq === null;
   const passed =
@@ -288,9 +399,28 @@ async function main() {
     totalMissing === 0 &&
     totalDuplicates === 0 &&
     totalOutOfOrder === 0 &&
-    maxGapMs <= MAX_ALLOWED_GAP_MS;
+    maxLiveGapMs <= MAX_ALLOWED_GAP_MS;
+
+  console.log("\n=== Client Connect & Replay Timing ===");
+  console.log(
+    `Initial connect ms:    min=${initialConnectStats.min} p50=${initialConnectStats.p50} max=${initialConnectStats.max}`
+  );
+  console.log(
+    `Reconnect connect ms:  min=${reconnectConnectStats.min} p50=${reconnectConnectStats.p50} max=${reconnectConnectStats.max}`
+  );
+  console.log(
+    `Reconnect replay ms:   min=${reconnectCatchupStats.min} p50=${reconnectCatchupStats.p50} max=${reconnectCatchupStats.max}`
+  );
+
+  console.log("\n=== Per-Seq Breakdown ===");
+  for (const row of seqRows) {
+    console.log(
+      `seq=${row.seq} live=${row.liveCount} replay=${row.replayCount} liveGapMs=${row.liveGapMs} allGapMs=${row.allGapMs}`
+    );
+  }
 
   console.log("\n=== WebSocket Load Test Report ===");
+  console.log(`Elapsed:          ${Math.round((Date.now() - testStartMs) / 1000)} s`);
   console.log(`Clients:          ${TOTAL_CLIENTS} (${RECONNECT_CLIENTS} disconnected & reconnected)`);
   console.log(`Seq range:        ${startSeq + 1}..${endSeq} (${expectedSeqs.length} balls)`);
   console.log(`Timed out:        ${timedOut}`);
@@ -299,7 +429,7 @@ async function main() {
   console.log(`Out-of-order:     ${totalOutOfOrder}`);
   console.log(`Errors:           ${totalErrors}`);
   console.log(
-    `Max fanout gap:   ${maxGapMs} ms${maxGapSeq !== null ? ` (seq ${maxGapSeq})` : ""} (limit ${MAX_ALLOWED_GAP_MS} ms)`
+    `Max live gap:     ${maxLiveGapMs} ms${maxLiveGapSeq !== null ? ` (seq ${maxLiveGapSeq})` : ""} (limit ${MAX_ALLOWED_GAP_MS} ms)`
   );
   console.log(`Result:           ${passed ? "PASS" : "FAIL"}`);
 

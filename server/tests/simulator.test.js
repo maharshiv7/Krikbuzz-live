@@ -558,4 +558,52 @@ describe("Matches API endpoints", () => {
 
     await otherSim.stop();
   });
+
+  it("keeps recent-balls cache ordered across bowling, restarts, and standby sync, and falls back to DB when older", async () => {
+    const primary = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      recentCacheSize: 3,
+      useLock: false,
+    });
+    const standby = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      recentCacheSize: 3,
+      useLock: false,
+    });
+    await Promise.all([primary.init(), standby.init()]);
+
+    for (let i = 1; i <= 5; i += 1) {
+      await primary.simulateNextBall({ batterRuns: 1 });
+    }
+    expect(primary.getRecentBallsSnapshot().map((b) => b.seq)).toEqual([3, 4, 5]);
+
+    // Standby syncs and keeps an ordered cache of the latest 3 balls.
+    await standby.syncFromDbIfBehind();
+    expect(standby.getRecentBallsSnapshot().map((b) => b.seq)).toEqual([3, 4, 5]);
+
+    // Restart loads the latest 3 balls into cache, then appends ball 6 cleanly.
+    const restarted = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      recentCacheSize: 3,
+      useLock: false,
+    });
+    await restarted.init();
+    expect(restarted.getRecentBallsSnapshot().map((b) => b.seq)).toEqual([3, 4, 5]);
+    await restarted.simulateNextBall({ batterRuns: 2 });
+    expect(restarted.getRecentBallsSnapshot().map((b) => b.seq)).toEqual([4, 5, 6]);
+
+    // Cache hit (since=4 is inside [4, 5, 6]) -> zero DB queries.
+    const findSpy = vi.spyOn(Ball, "find");
+    const cachedReplay = await restarted.getReplay(DEMO_MATCH_ID, 4);
+    expect(cachedReplay.source).toBe("cache");
+    expect(cachedReplay.balls.map((b) => b.seq)).toEqual([5, 6]);
+    expect(findSpy).not.toHaveBeenCalled();
+
+    // Older than cache (since=1) -> falls back to MongoDB for [2, 3, 4, 5, 6].
+    const dbReplay = await restarted.getReplay(DEMO_MATCH_ID, 1);
+    expect(dbReplay.source).toBe("db");
+    expect(dbReplay.balls.map((b) => b.seq)).toEqual([2, 3, 4, 5, 6]);
+    expect(findSpy).toHaveBeenCalled();
+    findSpy.mockRestore();
+  });
 });

@@ -17,6 +17,7 @@ export const DEFAULT_BALL_INTERVAL_MS = 2500;
 export const DEFAULT_MAX_RETAINED_MATCHES = 3;
 export const DEFAULT_LEASE_MS = 2200;
 export const DEFAULT_STANDBY_POLL_MS = 350;
+export const DEFAULT_RECENT_CACHE_SIZE = 200;
 
 export class MatchSimulator extends EventEmitter {
   constructor({
@@ -27,6 +28,7 @@ export class MatchSimulator extends EventEmitter {
     useLock = true,
     leaseMs = DEFAULT_LEASE_MS,
     standbyPollMs = DEFAULT_STANDBY_POLL_MS,
+    recentCacheSize = DEFAULT_RECENT_CACHE_SIZE,
     ownerId = crypto.randomUUID(),
     intervalMs = DEFAULT_BALL_INTERVAL_MS,
     maxRetainedMatches = DEFAULT_MAX_RETAINED_MATCHES,
@@ -41,6 +43,7 @@ export class MatchSimulator extends EventEmitter {
     this._useLock = useLock;
     this._leaseMs = leaseMs;
     this._standbyPollMs = standbyPollMs;
+    this._recentCacheSize = Math.max(0, recentCacheSize);
     this.ownerId = ownerId;
     this.intervalMs = intervalMs;
     this.maxRetainedMatches = maxRetainedMatches;
@@ -50,6 +53,8 @@ export class MatchSimulator extends EventEmitter {
     this._state = null;
     this._lastBall = null;
     this._lastEmittedSeq = 0;
+    this._recentBalls = [];
+    this._cacheInitialized = false;
     this._timer = null;
     this._leaseTimer = null;
     this._hasLease = false;
@@ -167,6 +172,34 @@ export class MatchSimulator extends EventEmitter {
     return this.getMatchSummary();
   }
 
+  _appendToCache(publicBall) {
+    if (!this._cacheInitialized || this._recentCacheSize === 0) {
+      return;
+    }
+
+    if (this._recentBalls.length > 0) {
+      const lastCachedSeq = this._recentBalls[this._recentBalls.length - 1].seq;
+      if (publicBall.seq <= lastCachedSeq) {
+        return;
+      }
+      if (publicBall.seq !== lastCachedSeq + 1) {
+        // Never keep a gappy cache; force DB fallback until next init.
+        this._recentBalls = [];
+        this._cacheInitialized = false;
+        return;
+      }
+    }
+
+    this._recentBalls.push(publicBall);
+    if (this._recentBalls.length > this._recentCacheSize) {
+      this._recentBalls.shift();
+    }
+  }
+
+  getRecentBallsSnapshot() {
+    return this._recentBalls.slice();
+  }
+
   async init({ updateEmittedSeq = true } = {}) {
     const latest = await this._ballModel
       .findOne({ matchId: this.matchId })
@@ -180,6 +213,8 @@ export class MatchSimulator extends EventEmitter {
         rng: this._rng,
       });
       this._lastBall = null;
+      this._recentBalls = [];
+      this._cacheInitialized = this._recentCacheSize > 0;
       if (updateEmittedSeq) {
         this._lastEmittedSeq = Math.max(this._lastEmittedSeq, 0);
       }
@@ -231,6 +266,19 @@ export class MatchSimulator extends EventEmitter {
     this._lastBall = toPublicBall(latest);
     if (updateEmittedSeq) {
       this._lastEmittedSeq = Math.max(this._lastEmittedSeq, this._state.seq);
+    }
+
+    if (this._recentCacheSize > 0) {
+      const recentDocs = await this._ballModel
+        .find({ matchId: this.matchId })
+        .sort({ seq: -1 })
+        .limit(this._recentCacheSize)
+        .lean();
+      this._recentBalls = recentDocs.reverse().map(toPublicBall);
+      this._cacheInitialized = true;
+    } else {
+      this._recentBalls = [];
+      this._cacheInitialized = false;
     }
 
     return this.getMatchSummary();
@@ -388,6 +436,7 @@ export class MatchSimulator extends EventEmitter {
     });
 
     let savedDoc;
+    const saveStartMs = Date.now();
     try {
       // Save first; only commit state and emit after persistence succeeds.
       savedDoc = await this._ballModel.create(ballRecord);
@@ -398,6 +447,7 @@ export class MatchSimulator extends EventEmitter {
       }
       throw error;
     }
+    const saveMs = Date.now() - saveStartMs;
 
     const publicBall = toPublicBall(savedDoc);
 
@@ -406,8 +456,17 @@ export class MatchSimulator extends EventEmitter {
       : nextState;
     this._lastBall = publicBall;
     this._lastEmittedSeq = Math.max(this._lastEmittedSeq, publicBall.seq);
+    this._appendToCache(publicBall);
 
+    const emitStartMs = Date.now();
     this.emit("ball", publicBall);
+    const broadcastMs = Date.now() - emitStartMs;
+
+    if (typeof this._logger?.info === "function") {
+      this._logger.info(
+        `[sim] match=${this.matchId} seq=${publicBall.seq} saveMs=${saveMs} broadcastMs=${broadcastMs}`
+      );
+    }
 
     await this.pruneOldMatches(publicBall.matchNumber);
 
@@ -481,6 +540,49 @@ export class MatchSimulator extends EventEmitter {
   async listMatchesFresh() {
     const summary = await this.syncFromDbIfBehind();
     return summary ? [summary] : [];
+  }
+
+  async getReplay(matchId, requestedSince = 0) {
+    if (!this.hasMatch(matchId)) {
+      return null;
+    }
+
+    if (this._cacheInitialized && this._recentCacheSize > 0) {
+      if (this._recentBalls.length === 0) {
+        if (requestedSince === 0) {
+          return { effectiveSince: 0, balls: [], source: "cache" };
+        }
+      } else {
+        const minCachedSeq = this._recentBalls[0].seq;
+        const maxCachedSeq = this._recentBalls[this._recentBalls.length - 1].seq;
+
+        if (requestedSince >= minCachedSeq - 1 && requestedSince <= maxCachedSeq) {
+          return {
+            effectiveSince: requestedSince,
+            balls:
+              requestedSince === maxCachedSeq
+                ? []
+                : this._recentBalls.filter((ball) => ball.seq > requestedSince),
+            source: "cache",
+          };
+        }
+      }
+    }
+
+    // Fall back to MongoDB when since is older than cache, beyond cache head, or cache uninitialized.
+    if (requestedSince === 0) {
+      const balls = await this.getBallsSince(matchId, 0);
+      return { effectiveSince: 0, balls, source: "db" };
+    }
+
+    const dbLatestSeq = await this.getLatestSeq(matchId);
+    const effectiveSince =
+      requestedSince > dbLatestSeq ? dbLatestSeq : requestedSince;
+    const balls =
+      effectiveSince < dbLatestSeq
+        ? await this.getBallsSince(matchId, effectiveSince)
+        : [];
+    return { effectiveSince, balls, source: "db" };
   }
 
   async getBallsSince(matchId, since = 0) {

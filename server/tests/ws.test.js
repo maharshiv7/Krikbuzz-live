@@ -2,6 +2,7 @@ import http from "node:http";
 import WebSocket from "ws";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { Ball } from "../src/models/Ball.js";
 import { MatchSimulator } from "../src/simulator/matchSimulator.js";
 import { DEMO_MATCH_ID } from "../src/simulator/teams.js";
 import {
@@ -209,6 +210,7 @@ describe("WebSocket feed (/ws)", () => {
     await simulator.simulateNextBall({ batterRuns: 2 });
 
     const originalGetBallsSince = simulator.getBallsSince.bind(simulator);
+    simulator._cacheInitialized = false;
     let releaseReplay;
     const replayGate = new Promise((resolve) => {
       releaseReplay = resolve;
@@ -412,6 +414,88 @@ describe("WebSocket feed (/ws)", () => {
       await standbyHub.close();
       await new Promise((r) => standbyServer.close(r));
       await primarySim.stop();
+    }
+  });
+
+  it("serves recent WS replays from cache without DB queries and falls back to DB when since is older, even if live balls arrive mid-fallback", async () => {
+    await wsHub.close();
+    simulator.stop();
+
+    const cachedSim = new MatchSimulator({
+      matchId: DEMO_MATCH_ID,
+      recentCacheSize: 3,
+      useLock: false,
+      rng: () => 0.5,
+    });
+    await cachedSim.init();
+
+    const cachedApp = createApp({ jwtSecret: TEST_JWT_SECRET, simulator: cachedSim });
+    const cachedServer = http.createServer(cachedApp);
+    const cachedHub = attachWebSocketServer({
+      server: cachedServer,
+      simulator: cachedSim,
+      pingIntervalMs: 60_000,
+      logger: { error: vi.fn() },
+    });
+    await new Promise((r) => cachedServer.listen(0, "127.0.0.1", r));
+    const port = cachedServer.address().port;
+
+    try {
+      for (let i = 1; i <= 5; i += 1) {
+        await cachedSim.simulateNextBall({ batterRuns: 1 });
+      }
+
+      // 1. Reconnect with since=3 -> served 100% from cache, 0 Ball.find queries.
+      const findSpy = vi.spyOn(Ball, "find");
+      const cacheWs = trackSocket(
+        new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=3`)
+      );
+      const cacheCollector = createMessageCollector(cacheWs);
+      await waitForOpen(cacheWs);
+      const cachedMsgs = await cacheCollector.waitForCount(2);
+      expect(cachedMsgs.map((b) => b.seq)).toEqual([4, 5]);
+      expect(findSpy).not.toHaveBeenCalled();
+      findSpy.mockRestore();
+
+      // 2. Connect with since=0 (older than cache [3,4,5]) while ball 6 arrives mid-DB-fallback.
+      const origGetBallsSince = cachedSim.getBallsSince.bind(cachedSim);
+      let releaseDb;
+      const dbGate = new Promise((r) => {
+        releaseDb = r;
+      });
+      let dbStartedResolve;
+      const dbStarted = new Promise((r) => {
+        dbStartedResolve = r;
+      });
+
+      const dbSpy = vi
+        .spyOn(cachedSim, "getBallsSince")
+        .mockImplementationOnce(async (id, since) => {
+          const rows = await origGetBallsSince(id, since);
+          dbStartedResolve();
+          await dbGate;
+          return rows;
+        });
+
+      const fallbackWs = trackSocket(
+        new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=0`)
+      );
+      const fallbackCollector = createMessageCollector(fallbackWs);
+      await waitForOpen(fallbackWs);
+      await dbStarted;
+
+      await cachedSim.simulateNextBall({ batterRuns: 6 });
+      releaseDb();
+
+      const all = await fallbackCollector.waitForCount(6, 4000);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(all.map((b) => b.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(fallbackCollector.messages.map((b) => b.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+      dbSpy.mockRestore();
+    } finally {
+      await cachedSim.stop();
+      await cachedHub.close();
+      await new Promise((r) => cachedServer.close(r));
     }
   });
 

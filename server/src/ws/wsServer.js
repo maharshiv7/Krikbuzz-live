@@ -98,6 +98,8 @@ export function attachWebSocketServer({
     }
 
     const payload = JSON.stringify(ball);
+    const broadcastStartMs = Date.now();
+    let sentCount = 0;
 
     for (const client of Array.from(clients)) {
       if (client.closed || client.matchId !== ball.matchId) {
@@ -117,7 +119,16 @@ export function attachWebSocketServer({
         continue;
       }
 
-      sendPayload(client, payload, ball.seq);
+      if (sendPayload(client, payload, ball.seq)) {
+        sentCount += 1;
+      }
+    }
+
+    const broadcastMs = Date.now() - broadcastStartMs;
+    if (sentCount > 0 && typeof logger?.info === "function") {
+      logger.info(
+        `[ws] broadcast seq=${ball.seq} clients=${sentCount} broadcastMs=${broadcastMs}`
+      );
     }
   }
 
@@ -173,15 +184,37 @@ export function attachWebSocketServer({
     });
 
     try {
-      const dbLatestSeq =
-        typeof simulator.getLatestSeq === "function"
-          ? await simulator.getLatestSeq(matchId)
-          : simulator.getMatchSummary()?.lastSeq ?? 0;
-      const effectiveSince =
-        requestedSince > dbLatestSeq ? dbLatestSeq : requestedSince;
-      client.lastSentSeq = effectiveSince;
+      const replayQueryStartMs = Date.now();
+      let effectiveSince = 0;
+      let history = [];
+      let source = "db";
 
-      const history = await simulator.getBallsSince(matchId, effectiveSince);
+      if (typeof simulator.getReplay === "function") {
+        const replay = await simulator.getReplay(matchId, requestedSince);
+        if (replay === null) {
+          history = null;
+        } else {
+          effectiveSince = replay.effectiveSince;
+          history = replay.balls;
+          source = replay.source;
+        }
+      } else if (requestedSince === 0) {
+        effectiveSince = 0;
+        history = await simulator.getBallsSince(matchId, 0);
+      } else {
+        const dbLatestSeq =
+          typeof simulator.getLatestSeq === "function"
+            ? await simulator.getLatestSeq(matchId)
+            : simulator.getMatchSummary()?.lastSeq ?? 0;
+        effectiveSince =
+          requestedSince > dbLatestSeq ? dbLatestSeq : requestedSince;
+        if (effectiveSince < dbLatestSeq) {
+          history = await simulator.getBallsSince(matchId, effectiveSince);
+        }
+      }
+
+      client.lastSentSeq = effectiveSince;
+      const replayQueryMs = Date.now() - replayQueryStartMs;
       if (client.closed || ws.readyState !== WebSocket.OPEN) {
         removeClient(client);
         return;
@@ -192,6 +225,7 @@ export function attachWebSocketServer({
         return;
       }
 
+      const replaySendStartMs = Date.now();
       for (const ball of history) {
         if (client.closed) {
           return;
@@ -220,6 +254,12 @@ export function attachWebSocketServer({
       }
 
       client.ready = true;
+      const replaySendMs = Date.now() - replaySendStartMs;
+      if (typeof logger?.info === "function") {
+        logger.info(
+          `[ws] replay match=${matchId} source=${source} since=${requestedSince} effectiveSince=${effectiveSince} count=${history.length} buffered=${buffered.length} queryMs=${replayQueryMs} sendMs=${replaySendMs}`
+        );
+      }
     } catch (error) {
       logger.error("WebSocket replay failed:", error?.message || error);
       removeClient(client, { closeCode: 1011, closeReason: "Replay failed" });
