@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { AskPanel } from "./components/AskPanel.jsx";
 import { AuthModal } from "./components/AuthModal.jsx";
 import { BallFeed } from "./components/BallFeed.jsx";
 import { ChatPanel } from "./components/ChatPanel.jsx";
@@ -7,6 +8,7 @@ import { PredictionPanel } from "./components/PredictionPanel.jsx";
 import { ScoreboardCard } from "./components/ScoreboardCard.jsx";
 import { ScorecardPanel } from "./components/ScorecardPanel.jsx";
 import {
+  askMatch,
   fetchBalls,
   fetchChatMessages,
   fetchLeaderboard,
@@ -68,6 +70,9 @@ export default function App() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [chatError, setChatError] = useState("");
+  const [askAnswer, setAskAnswer] = useState("");
+  const [askingMatch, setAskingMatch] = useState(false);
+  const [askError, setAskError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
@@ -179,6 +184,10 @@ export default function App() {
     });
   }, []);
 
+  const handleCommentary = useCallback((commentaryMsg) => {
+    dispatchMatch({ type: "APPLY_COMMENTARY", payload: commentaryMsg });
+  }, []);
+
   const wsStatus = useMatchSocket({
     matchId: MATCH_ID,
     enabled: !loading && !loadError && Boolean(match),
@@ -188,6 +197,7 @@ export default function App() {
       setLeaderboard(nextLeaderboard);
     }, []),
     onChat: handleChatMessage,
+    onCommentary: handleCommentary,
   });
 
   const openTarget = useMemo(() => getOpenTarget(match), [match]);
@@ -310,6 +320,24 @@ export default function App() {
       setChatMessages((prev) => prev.filter((m) => m.id !== tempId));
       setChatError(err.message || "Could not send message");
       return false;
+    }
+  }
+
+  async function handleAskMatch(question) {
+    setAskingMatch(true);
+    setAskError("");
+    try {
+      const res = await askMatch(
+        MATCH_ID,
+        { question },
+        token,
+        token ? handleSessionExpired : null
+      );
+      setAskAnswer(res?.answer || "");
+    } catch (err) {
+      setAskError(err.message || "Could not get an answer right now");
+    } finally {
+      setAskingMatch(false);
     }
   }
 
@@ -589,6 +617,12 @@ export default function App() {
                     setAuthMode("login");
                     setAuthModalOpen(true);
                   }}
+                />
+                <AskPanel
+                  asking={askingMatch}
+                  answer={askAnswer}
+                  error={askError}
+                  onAsk={handleAskMatch}
                 />
                 <ChatPanel
                   messages={chatMessages}

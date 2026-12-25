@@ -66,6 +66,31 @@ export class MatchSimulator extends EventEmitter {
     return matchId === this.matchId;
   }
 
+  isBowlingOwner() {
+    return !this._useLock || this._hasLease;
+  }
+
+  updateBallCommentary(seq, { commentary, commentarySource }) {
+    if (this._lastBall && this._lastBall.seq === seq) {
+      this._lastBall = {
+        ...this._lastBall,
+        commentary: commentary ?? null,
+        commentarySource: commentarySource ?? null,
+      };
+    }
+
+    if (this._cacheInitialized && this._recentBalls.length > 0) {
+      const idx = this._recentBalls.findIndex((b) => b.seq === seq);
+      if (idx !== -1) {
+        this._recentBalls[idx] = {
+          ...this._recentBalls[idx],
+          commentary: commentary ?? null,
+          commentarySource: commentarySource ?? null,
+        };
+      }
+    }
+  }
+
   async acquireOrRenewLease() {
     if (!this._useLock || !this._lockModel) {
       return true;

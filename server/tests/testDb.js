@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { connectDb, disconnectDb, extractDbName } from "../src/config/db.js";
 import { loadEnv } from "../src/config/env.js";
+import { AiQuotaUsage } from "../src/models/AiQuotaUsage.js";
+import { AskRateLimit } from "../src/models/AskRateLimit.js";
 import { Ball } from "../src/models/Ball.js";
 import { ChatMessage } from "../src/models/ChatMessage.js";
 import { ChatRateLimit } from "../src/models/ChatRateLimit.js";
@@ -58,6 +60,8 @@ export async function connectTestDb() {
     Prediction.init(),
     ChatMessage.init(),
     ChatRateLimit.init(),
+    AskRateLimit.init(),
+    AiQuotaUsage.init(),
   ]);
   return { env, testDbName: mongoose.connection.name };
 }
@@ -76,6 +80,8 @@ export async function clearTestBalls() {
       Prediction.deleteMany({}),
       ChatMessage.deleteMany({}),
       ChatRateLimit.deleteMany({}),
+      AskRateLimit.deleteMany({}),
+      AiQuotaUsage.deleteMany({}),
     ]);
   }
 }

@@ -34,6 +34,7 @@ export function createApp({
   simulator = null,
   predictionService = null,
   chatService = null,
+  askService = null,
   corsOrigins = [],
 }) {
   if (!jwtSecret || typeof jwtSecret !== "string") {
@@ -41,6 +42,7 @@ export function createApp({
   }
 
   const app = express();
+  app.set("trust proxy", 1);
 
   app.use(createCorsMiddleware(corsOrigins));
   app.use(express.json({ limit: "100kb" }));
@@ -49,7 +51,12 @@ export function createApp({
   app.use("/api/auth", createAuthRouter(jwtSecret));
   app.use(
     "/api/matches",
-    createMatchesRouter(jwtSecret, { simulator, predictionService, chatService })
+    createMatchesRouter(jwtSecret, {
+      simulator,
+      predictionService,
+      chatService,
+      askService,
+    })
   );
 
   app.use(notFoundHandler);

@@ -91,6 +91,15 @@ export function postChatMessage(matchId, { text }, token, onUnauthorized) {
   });
 }
 
+export function askMatch(matchId, { question }, token = null, onUnauthorized = null) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+    method: "POST",
+    body: { question },
+    token,
+    onUnauthorized,
+  });
+}
+
 export function signupUser({ name, email, password }) {
   return apiRequest("/api/auth/signup", {
     method: "POST",

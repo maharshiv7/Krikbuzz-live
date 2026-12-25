@@ -187,7 +187,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     const statusIndicator = screen.getByLabelText("Connection status");
     expect(statusIndicator).not.toHaveTextContent(/^LIVE$/i);
     expect(document.body.textContent).not.toMatch(/AI commentary/i);
-    expect(document.body.textContent).not.toMatch(/Ask the match/i);
+    expect(document.body.textContent).toMatch(/Ask the match/i);
 
     // Ball 11 arrives (4 runs, new bowler).
     act(() => {
@@ -588,5 +588,86 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(chatList).not.toHaveTextContent("Rejected text");
     expect(input.value).toBe("Rejected text");
     expect(screen.getByRole("alert")).toHaveTextContent("Blocked by moderator");
+  });
+
+  it("applies WS type='commentary' with AI/Template labels and answers Ask the match questions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, opts) => {
+        if (url.includes("/api/matches/demo/balls")) {
+          return {
+            ok: true,
+            json: async () => ({
+              balls: [
+                {
+                  ...makeInitialBalls()[0],
+                  commentary: "Rohan Deshmukh takes 1 run off Samarth Hegde.",
+                  commentarySource: "template",
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches/demo/chat")) {
+          return { ok: true, json: async () => ({ messages: [] }) };
+        }
+        if (url.includes("/api/matches/demo/ask") && opts?.method === "POST") {
+          return {
+            ok: true,
+            json: async () => ({
+              answer: "Match #1, Innings 1: top scorer is Aarav Kulkarni (10 off 6 balls).",
+            }),
+          };
+        }
+        if (url.includes("/api/matches")) {
+          return { ok: true, json: async () => ({ matches: [makeInitialMatch()] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+      })
+    );
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const feed = screen.getByRole("list", { name: "Ball by ball feed" });
+    expect(feed).toHaveTextContent("Template");
+    expect(feed).not.toHaveTextContent("AI commentary");
+
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+      activeWs.emitMessage({
+        type: "commentary",
+        matchId: "demo",
+        ballSeq: 10,
+        commentary: "Crisp single by Rohan Deshmukh against Samarth Hegde!",
+        commentarySource: "ai",
+      });
+    });
+
+    expect(feed).toHaveTextContent("Crisp single by Rohan Deshmukh against Samarth Hegde!");
+    expect(feed).toHaveTextContent("AI commentary");
+
+    const askInput = screen.getByLabelText("Ask a question about the match");
+    fireEvent.change(askInput, { target: { value: "Who is the top scorer?" } });
+    await act(async () => {
+      fireEvent.submit(askInput.closest("form"));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText("Match #1, Innings 1: top scorer is Aarav Kulkarni (10 off 6 balls).")
+    ).toBeInTheDocument();
   });
 });

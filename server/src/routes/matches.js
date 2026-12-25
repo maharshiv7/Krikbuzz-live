@@ -1,6 +1,7 @@
 import { Router } from "express";
+import { parseAskInput } from "../ai/askService.js";
 import { parseChatInput } from "../chat/moderation.js";
-import { createRequireAuth, requireRole } from "../middleware/auth.js";
+import { createOptionalAuth, createRequireAuth, requireRole } from "../middleware/auth.js";
 import { parsePredictionInput } from "../predictions/predictionRules.js";
 import { AppError } from "../utils/AppError.js";
 
@@ -23,10 +24,16 @@ function parseSinceQuery(rawSince) {
 
 export function createMatchesRouter(
   jwtSecret,
-  { simulator = null, predictionService = null, chatService = null } = {}
+  {
+    simulator = null,
+    predictionService = null,
+    chatService = null,
+    askService = null,
+  } = {}
 ) {
   const router = Router();
   const requireAuth = createRequireAuth(jwtSecret);
+  const optionalAuth = createOptionalAuth(jwtSecret);
 
   router.get("/", async (_req, res) => {
     const matches = simulator
@@ -143,6 +150,30 @@ export function createMatchesRouter(
     });
 
     return res.status(201).json({ message });
+  });
+
+  router.post("/:id/ask", optionalAuth, async (req, res) => {
+    const { question } = parseAskInput(req.body);
+
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!askService) {
+      throw new AppError(503, "Ask service unavailable");
+    }
+
+    const rawIp = (req.ip || req.socket?.remoteAddress || "").trim();
+    const ip = rawIp.replace(/^::ffff:/i, "") || null;
+
+    const result = await askService.ask({
+      matchId: req.params.id,
+      question,
+      userId: req.user?._id ?? null,
+      ip,
+    });
+
+    return res.status(200).json(result);
   });
 
   return router;

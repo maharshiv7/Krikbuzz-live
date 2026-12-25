@@ -109,6 +109,16 @@ const ballSchema = new mongoose.Schema(
       default: false,
       required: true,
     },
+    commentary: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    commentarySource: {
+      type: String,
+      enum: ["ai", "template", null],
+      default: null,
+    },
     timestamp: {
       type: Date,
       default: Date.now,
@@ -149,6 +159,8 @@ export function toPublicBall(ball) {
     inningsEnded: Boolean(ball.inningsEnded),
     inningsEndReason: ball.inningsEndReason ?? null,
     matchEnded: Boolean(ball.matchEnded),
+    commentary: ball.commentary ?? null,
+    commentarySource: ball.commentarySource ?? null,
     timestamp: ball.timestamp instanceof Date ? ball.timestamp.toISOString() : ball.timestamp,
   };
 }

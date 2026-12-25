@@ -1,9 +1,15 @@
 import { z } from "zod";
+import {
+  DEFAULT_LLM_TIMEOUT_MS,
+  extractJsonObject,
+  resolveLlmConfigs,
+  runLlmWithFallback,
+} from "../ai/llmClient.js";
+import { defaultQuotaManager } from "../ai/quotaManager.js";
 import { AppError } from "../utils/AppError.js";
 
+export { DEFAULT_LLM_TIMEOUT_MS };
 export const MAX_CHAT_LENGTH = 300;
-export const DEFAULT_LLM_TIMEOUT_MS = 1500;
-export const MIN_FALLBACK_BUDGET_MS = 350;
 
 export const chatInputSchema = z.object({
   text: z
@@ -157,58 +163,6 @@ export function checkWordList(text) {
   return { blocked: false, reason: null };
 }
 
-function resolveLlmConfigs(env = process.env) {
-  const llmKey = env.LLM_API_KEY?.trim();
-  const groqKey = env.GROQ_API_KEY?.trim();
-  const geminiKey = env.GEMINI_API_KEY?.trim();
-
-  const configs = [];
-
-  if (llmKey) {
-    const explicitProvider = env.LLM_PROVIDER?.trim().toLowerCase();
-    let provider;
-    if (explicitProvider === "groq" || explicitProvider === "gemini") {
-      provider = explicitProvider;
-    } else if (llmKey.startsWith("AIza") || llmKey.startsWith("AQ.")) {
-      provider = "gemini";
-    } else {
-      provider = "groq";
-    }
-    configs.push({
-      provider,
-      apiKey: llmKey,
-      model:
-        env.LLM_MODEL?.trim() ||
-        (provider === "groq"
-          ? env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b"
-          : env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen"),
-    });
-    return configs;
-  }
-
-  if (groqKey) {
-    configs.push({
-      provider: "groq",
-      apiKey: groqKey,
-      model: env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b",
-    });
-  }
-
-  if (geminiKey) {
-    configs.push({
-      provider: "gemini",
-      apiKey: geminiKey,
-      model: env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen",
-    });
-  }
-
-  if (env.LLM_PROVIDER?.trim().toLowerCase() === "gemini" && configs.length > 1) {
-    configs.reverse();
-  }
-
-  return configs;
-}
-
 const MODERATION_SYSTEM_PROMPT = [
   "Cricket match chat moderator.",
   "Block only hate speech, slurs, harassment, profanity, or real threats (English, Hindi, or Gujarati in Latin script).",
@@ -222,108 +176,6 @@ function frameUntrustedMessage(text) {
   return `<fan_message>${safeJson}</fan_message>`;
 }
 
-function parseModerationJson(rawText) {
-  if (!rawText || typeof rawText !== "string") {
-    throw new Error("Empty LLM moderation response");
-  }
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  const parsed = JSON.parse(match ? match[0] : cleaned);
-  if (typeof parsed.allow !== "boolean") {
-    throw new Error("Moderation JSON missing boolean 'allow'");
-  }
-  return {
-    allowed: parsed.allow,
-    reason: typeof parsed.reason === "string" ? parsed.reason : null,
-  };
-}
-
-async function callLlmModeration(
-  text,
-  { provider, apiKey, model, timeoutMs, fetchImpl }
-) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const userPrompt = frameUntrustedMessage(text);
-
-    if (provider === "groq") {
-      const payload = {
-        model,
-        temperature: 0,
-        max_completion_tokens: 150,
-        messages: [
-          { role: "system", content: MODERATION_SYSTEM_PROMPT },
-          { role: "user", content: userPrompt },
-        ],
-      };
-      if (/gpt-oss|qwen/i.test(model)) {
-        payload.reasoning_effort = "low";
-      }
-
-      const response = await fetchImpl(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error(`Groq moderation HTTP ${response.status}`);
-      }
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
-      return parseModerationJson(content);
-    }
-
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: MODERATION_SYSTEM_PROMPT }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: userPrompt }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0,
-          maxOutputTokens: 256,
-          responseMimeType: "application/json",
-        },
-      }),
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      throw new Error(`Gemini moderation HTTP ${response.status}`);
-    }
-    const data = await response.json();
-    const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    return parseModerationJson(content);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export async function moderateChatMessage(
   text,
   {
@@ -331,6 +183,7 @@ export async function moderateChatMessage(
     timeoutMs = Number(env?.LLM_TIMEOUT_MS || DEFAULT_LLM_TIMEOUT_MS),
     fetchImpl = fetch,
     llmModerate = null,
+    quotaManager = defaultQuotaManager,
     logger = console,
     onTiming = null,
   } = {}
@@ -356,98 +209,62 @@ export async function moderateChatMessage(
   }
 
   const llmStart = performance.now();
-  const deadlineMs = Date.now() + timeoutMs;
-
-  const runWithRemainingBudget = async (fn) => {
-    const remainingMs = deadlineMs - Date.now();
-    if (remainingMs <= 0) {
-      throw new Error("LLM moderation budget exceeded");
-    }
-    let timer;
-    try {
-      return await Promise.race([
-        fn(remainingMs),
-        new Promise((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("LLM moderation timed out")),
-            remainingMs
-          );
-        }),
-      ]);
-    } finally {
-      if (timer) {
-        clearTimeout(timer);
+  try {
+    if (quotaManager) {
+      const quota = await quotaManager.consume("moderation");
+      if (!quota.allowed) {
+        throw new Error(quota.reason || "Moderation daily quota exhausted");
       }
     }
-  };
 
-  let lastError = null;
-  try {
-    if (llmModerate) {
-      const decision = await runWithRemainingBudget((remainingMs) =>
-        llmModerate(text, {
+    const decision = llmModerate
+      ? await runLlmWithFallback({
           systemPrompt: MODERATION_SYSTEM_PROMPT,
           userPrompt: frameUntrustedMessage(text),
-          timeoutMs: remainingMs,
+          env,
+          timeoutMs,
+          customCall: async ({ systemPrompt, userPrompt, timeoutMs: remainingMs }) =>
+            llmModerate(text, { systemPrompt, userPrompt, timeoutMs: remainingMs }),
         })
-      );
-
-      if (typeof decision?.allowed !== "boolean") {
-        throw new Error("Invalid LLM moderation decision");
-      }
-
-      onTiming?.({
-        wordListMs,
-        llmMs: +(performance.now() - llmStart).toFixed(2),
-      });
-      return {
-        allowed: decision.allowed,
-        source: "llm",
-        reason: decision.allowed
-          ? null
-          : decision.reason || "Message blocked by moderation",
-      };
-    }
-
-    for (let idx = 0; idx < configs.length; idx += 1) {
-      const remainingMs = deadlineMs - Date.now();
-      if (idx > 0 && remainingMs < MIN_FALLBACK_BUDGET_MS) {
-        break;
-      }
-
-      try {
-        const config = configs[idx];
-        const decision = await runWithRemainingBudget((budgetMs) =>
-          callLlmModeration(text, {
-            ...config,
-            timeoutMs: budgetMs,
+      : await (async () => {
+          const res = await runLlmWithFallback({
+            systemPrompt: MODERATION_SYSTEM_PROMPT,
+            userPrompt: frameUntrustedMessage(text),
+            env,
+            timeoutMs,
+            maxCompletionTokens: 150,
+            maxOutputTokens: 256,
+            reasoningEffort: "low",
+            responseMimeType: "application/json",
             fetchImpl,
-          })
-        );
+          });
+          const parsed = extractJsonObject(res?.rawText);
+          if (typeof parsed.allow !== "boolean") {
+            throw new Error("Moderation JSON missing boolean 'allow'");
+          }
+          return {
+            allowed: parsed.allow,
+            reason: typeof parsed.reason === "string" ? parsed.reason : null,
+          };
+        })();
 
-        if (typeof decision?.allowed !== "boolean") {
-          throw new Error("Invalid LLM moderation decision");
-        }
-
-        onTiming?.({
-          wordListMs,
-          llmMs: +(performance.now() - llmStart).toFixed(2),
-        });
-        return {
-          allowed: decision.allowed,
-          source: "llm",
-          reason: decision.allowed
-            ? null
-            : decision.reason || "Message blocked by moderation",
-        };
-      } catch (err) {
-        lastError = err;
-      }
+    if (typeof decision?.allowed !== "boolean") {
+      throw new Error("Invalid LLM moderation decision");
     }
 
-    throw lastError || new Error("LLM moderation failed");
+    onTiming?.({
+      wordListMs,
+      llmMs: +(performance.now() - llmStart).toFixed(2),
+    });
+    return {
+      allowed: decision.allowed,
+      source: "llm",
+      reason: decision.allowed
+        ? null
+        : decision.reason || "Message blocked by moderation",
+    };
   } catch (error) {
-    // Budget expired or LLM failed: apply the word list rule and log it.
+    // Budget expired, quota exhausted, or LLM failed: apply the word list rule and log it.
     onTiming?.({
       wordListMs,
       llmMs: +(performance.now() - llmStart).toFixed(2),

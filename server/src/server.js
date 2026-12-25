@@ -1,9 +1,13 @@
 import http from "node:http";
+import { AskService } from "./ai/askService.js";
+import { CommentaryService } from "./ai/commentaryService.js";
 import { createApp } from "./app.js";
 import { connectDb, disconnectDb } from "./config/db.js";
 import { loadEnv } from "./config/env.js";
 import { seedAdmin } from "./config/seedAdmin.js";
 import { ChatService } from "./chat/chatService.js";
+import { AiQuotaUsage } from "./models/AiQuotaUsage.js";
+import { AskRateLimit } from "./models/AskRateLimit.js";
 import { Ball } from "./models/Ball.js";
 import { ChatMessage } from "./models/ChatMessage.js";
 import { ChatRateLimit } from "./models/ChatRateLimit.js";
@@ -25,6 +29,8 @@ async function startServer() {
     Prediction.init(),
     ChatMessage.init(),
     ChatRateLimit.init(),
+    AskRateLimit.init(),
+    AiQuotaUsage.init(),
   ]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
@@ -39,20 +45,29 @@ async function startServer() {
   await predictionService.recoverUnscoredOvers();
 
   const chatService = new ChatService({ simulator });
+  const askService = new AskService({ simulator });
+  let wsHub = null;
+  const commentaryService = new CommentaryService({
+    simulator,
+    hasWatchers: (matchId) => Boolean(wsHub && wsHub.getClientCount(matchId) > 0),
+  });
+  commentaryService.attach();
 
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     simulator,
     predictionService,
     chatService,
+    askService,
     corsOrigins: env.CORS_ORIGINS,
   });
   const server = http.createServer(app);
-  const wsHub = attachWebSocketServer({
+  wsHub = attachWebSocketServer({
     server,
     simulator,
     predictionService,
     chatService,
+    commentaryService,
   });
 
   server.listen(env.PORT, () => {
@@ -62,6 +77,8 @@ async function startServer() {
 
   const shutdown = async () => {
     await simulator.stop();
+    commentaryService.detach();
+    await commentaryService.flush();
     predictionService.detach();
     await predictionService.flush();
     await wsHub.close();

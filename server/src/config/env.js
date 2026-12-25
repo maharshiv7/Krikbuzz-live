@@ -48,6 +48,9 @@ const envSchema = z.object({
   GEMINI_MODEL: z.string().optional(),
   GROQ_MODEL: z.string().optional(),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
+  LLM_DAILY_LIMIT: z.coerce.number().int().nonnegative().optional(),
+  LLM_RESERVED_MODERATION: z.coerce.number().int().nonnegative().optional(),
+  LLM_RESERVED_ASK: z.coerce.number().int().nonnegative().optional(),
 });
 
 export function validateEnv(source = process.env) {

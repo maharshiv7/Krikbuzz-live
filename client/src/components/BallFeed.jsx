@@ -91,12 +91,24 @@ export function BallFeed({ balls }) {
 
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-slate-900">
-                {describeBall(ball)}
+                {ball.commentary || describeBall(ball)}
               </p>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                 <span>
                   Match #{ball.matchNumber} • Inn {ball.innings}
                 </span>
+                <span>•</span>
+                {ball.commentarySource === "ai" ? (
+                  <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                    AI commentary
+                  </span>
+                ) : ball.commentarySource === "template" ? (
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                    Template
+                  </span>
+                ) : (
+                  <span className="text-slate-400">Live update</span>
+                )}
                 <span>•</span>
                 <span className="text-slate-400 tabular-nums">#{ball.seq}</span>
               </div>

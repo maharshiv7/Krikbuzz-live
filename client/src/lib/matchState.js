@@ -97,6 +97,39 @@ export function matchReducer(state, action) {
     };
   }
 
+  if (action.type === "APPLY_COMMENTARY") {
+    const { ballSeq, commentary, commentarySource } = action.payload || {};
+    if (typeof ballSeq !== "number" || !commentary) {
+      return state;
+    }
+    const patch = (list) =>
+      list.map((b) =>
+        b.seq === ballSeq
+          ? {
+              ...b,
+              commentary,
+              commentarySource: commentarySource ?? "template",
+            }
+          : b
+      );
+
+    return {
+      match:
+        state.match?.lastBall?.seq === ballSeq
+          ? {
+              ...state.match,
+              lastBall: {
+                ...state.match.lastBall,
+                commentary,
+                commentarySource: commentarySource ?? "template",
+              },
+            }
+          : state.match,
+      balls: patch(state.balls),
+      inningsBalls: patch(state.inningsBalls),
+    };
+  }
+
   return state;
 }
 

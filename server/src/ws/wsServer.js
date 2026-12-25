@@ -40,6 +40,7 @@ export function attachWebSocketServer({
   simulator,
   predictionService = null,
   chatService = null,
+  commentaryService = null,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
   maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
@@ -210,6 +211,27 @@ export function attachWebSocketServer({
       if (sendNonBallPayload(client, payload)) {
         client.sentChatIds.add(chatMessage.id);
       }
+    }
+  }
+
+  function handleCommentary(event) {
+    if (clients.size === 0 || !event?.matchId) {
+      return;
+    }
+
+    const payload = JSON.stringify({
+      type: "commentary",
+      matchId: event.matchId,
+      ballSeq: event.ballSeq,
+      commentary: event.commentary,
+      commentarySource: event.commentarySource,
+    });
+
+    for (const client of Array.from(clients)) {
+      if (client.closed || !client.ready || client.matchId !== event.matchId) {
+        continue;
+      }
+      sendNonBallPayload(client, payload);
     }
   }
 
@@ -426,6 +448,9 @@ export function attachWebSocketServer({
   if (chatService) {
     chatService.on("chat", handleChat);
   }
+  if (commentaryService) {
+    commentaryService.on("commentary", handleCommentary);
+  }
 
   function close() {
     clearInterval(pingTimer);
@@ -437,6 +462,9 @@ export function attachWebSocketServer({
     if (chatService) {
       chatService.off("chat", handleChat);
     }
+    if (commentaryService) {
+      commentaryService.off("commentary", handleCommentary);
+    }
 
     for (const client of Array.from(clients)) {
       removeClient(client, { terminate: true });
@@ -447,9 +475,22 @@ export function attachWebSocketServer({
     });
   }
 
+  function getClientCount(matchId = null) {
+    if (!matchId) {
+      return clients.size;
+    }
+    let count = 0;
+    for (const client of clients) {
+      if (!client.closed && client.matchId === matchId) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   return {
     wss,
     close,
-    getClientCount: () => clients.size,
+    getClientCount,
   };
 }
