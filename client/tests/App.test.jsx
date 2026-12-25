@@ -1,0 +1,321 @@
+import { StrictMode } from "react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../src/App.jsx";
+
+class MockWebSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances = [];
+
+  constructor(url) {
+    this.url = url;
+    this.readyState = 0;
+    this.onopen = null;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onclose = null;
+    MockWebSocket.instances.push(this);
+  }
+
+  open() {
+    this.readyState = MockWebSocket.OPEN;
+    this.onopen?.({});
+  }
+
+  emitMessage(payload) {
+    this.onmessage?.({ data: JSON.stringify(payload) });
+  }
+
+  close(code = 1000, reason = "") {
+    this.readyState = MockWebSocket.CLOSED;
+    this.onclose?.({ code, reason });
+  }
+}
+
+function makeInitialMatch() {
+  return {
+    id: "demo",
+    format: "T20",
+    status: "live",
+    teams: [
+      { name: "Mumbai Mavericks", shortName: "MMV" },
+      { name: "Bengaluru Blaze", shortName: "BBL" },
+    ],
+    matchNumber: 1,
+    innings: 1,
+    battingTeam: "Mumbai Mavericks",
+    bowlingTeam: "Bengaluru Blaze",
+    striker: "Aarav Kulkarni",
+    nonStriker: "Rohan Deshmukh",
+    bowler: "Samarth Hegde",
+    target: null,
+    lastSeq: 10,
+    scorecard: {
+      runs: 12,
+      wickets: 1,
+      legalBalls: 12,
+      overs: "2.0",
+      runRate: 6,
+      target: null,
+    },
+    lastBall: {
+      type: "ball",
+      matchId: "demo",
+      seq: 10,
+      matchNumber: 1,
+      innings: 1,
+      over: 2,
+      ballInOver: 6,
+      isLegal: true,
+      striker: "Rohan Deshmukh",
+      nonStriker: "Aarav Kulkarni",
+      bowler: "Samarth Hegde",
+      batterRuns: 1,
+      extras: 0,
+      extraType: null,
+      wicket: null,
+      inningsEnded: false,
+      inningsEndReason: null,
+      matchEnded: false,
+    },
+  };
+}
+
+function makeInitialBalls() {
+  return [
+    {
+      type: "ball",
+      matchId: "demo",
+      seq: 10,
+      matchNumber: 1,
+      innings: 1,
+      over: 2,
+      ballInOver: 6,
+      isLegal: true,
+      striker: "Rohan Deshmukh",
+      nonStriker: "Aarav Kulkarni",
+      bowler: "Samarth Hegde",
+      batterRuns: 1,
+      extras: 0,
+      extraType: null,
+      wicket: null,
+      inningsEnded: false,
+      inningsEndReason: null,
+      matchEnded: false,
+    },
+  ];
+}
+
+describe("App live ball feed, scoreboard sync, and Live status", () => {
+  beforeEach(() => {
+    MockWebSocket.instances = [];
+    localStorage.clear();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (url.includes("/api/matches/demo/balls")) {
+          return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches")) {
+          return { ok: true, json: async () => ({ matches: [makeInitialMatch()] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+      })
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("updates feed, score, batters, and bowler together on every WS ball under StrictMode, dedupes seq, resets on new innings, and tracks truthful Live status", async () => {
+    vi.useFakeTimers();
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    // Flush initial fetches.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const scoreboard = screen.getByRole("region", { name: "Live scoreboard" });
+    expect(scoreboard).toHaveTextContent("12/1");
+    expect(scoreboard).toHaveTextContent("(2.0 ov)");
+
+    const feed = screen.getByRole("list", { name: "Ball by ball feed" });
+    expect(within(feed).getAllByRole("listitem")).toHaveLength(1);
+    expect(feed).toHaveTextContent("#10");
+
+    // Get the active StrictMode socket (the last opened one).
+    const activeWs = MockWebSocket.instances.at(-1);
+    expect(activeWs.url).toMatch(/\/ws\?matchId=demo&since=10$/);
+
+    // Opening WS alone must NOT show "Live" before a ball actually arrives.
+    act(() => {
+      activeWs.open();
+    });
+    const headerStatus = screen.getByRole("banner").querySelector("p");
+    expect(headerStatus).not.toHaveTextContent(/^Live$/);
+
+    // Ball 11 arrives (4 runs, new bowler).
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 11,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Adwait Sharma",
+        batterRuns: 4,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+        inningsEnded: false,
+        inningsEndReason: null,
+        matchEnded: false,
+      });
+    });
+
+    expect(headerStatus).toHaveTextContent("Live");
+    expect(scoreboard).toHaveTextContent("16/1");
+    expect(scoreboard).toHaveTextContent("(2.1 ov)");
+    expect(scoreboard).toHaveTextContent("Adwait Sharma");
+    expect(within(feed).getAllByRole("listitem")).toHaveLength(2);
+    expect(feed).toHaveTextContent("#11");
+
+    // Duplicate ball 11 must be ignored; balls 12 and 13 must both appear in feed & score.
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 11,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Adwait Sharma",
+        batterRuns: 4,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+        inningsEnded: false,
+        inningsEndReason: null,
+        matchEnded: false,
+      });
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 12,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 2,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Adwait Sharma",
+        batterRuns: 6,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+        inningsEnded: false,
+        inningsEndReason: null,
+        matchEnded: false,
+      });
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 13,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 3,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Adwait Sharma",
+        batterRuns: 0,
+        extras: 0,
+        extraType: null,
+        wicket: { kind: "bowled", playerOut: "Aarav Kulkarni" },
+        inningsEnded: true,
+        inningsEndReason: "all_out",
+        matchEnded: false,
+      });
+    });
+
+    expect(scoreboard).toHaveTextContent("22/2");
+    expect(scoreboard).toHaveTextContent("(2.3 ov)");
+    expect(within(feed).getAllByRole("listitem")).toHaveLength(4);
+    expect(feed).toHaveTextContent("#13");
+    expect(feed).toHaveTextContent("#12");
+    expect(feed).toHaveTextContent("#11");
+    expect(feed).toHaveTextContent("#10");
+
+    // Innings 2 begins at seq 14 -> resets score/overs/wickets and sets target = 23.
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 14,
+        matchNumber: 1,
+        innings: 2,
+        over: 1,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Ishaan Verma",
+        nonStriker: "Tanmay Gowda",
+        bowler: "Vikram Shetty",
+        batterRuns: 2,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+        inningsEnded: false,
+        inningsEndReason: null,
+        matchEnded: false,
+      });
+    });
+
+    expect(scoreboard).toHaveTextContent("Innings 2 of 2");
+    expect(scoreboard).toHaveTextContent("2/0");
+    expect(scoreboard).toHaveTextContent("(0.1 ov)");
+    expect(scoreboard).toHaveTextContent("Target: 23");
+    expect(scoreboard).toHaveTextContent("Ishaan Verma");
+    expect(scoreboard).toHaveTextContent("Vikram Shetty");
+    expect(within(feed).getAllByRole("listitem")).toHaveLength(5);
+
+    // If no ball arrives for > 8s, "Live" must clear and reconnect automatically.
+    act(() => {
+      vi.advanceTimersByTime(9000);
+    });
+    expect(headerStatus).not.toHaveTextContent(/^Live$/);
+
+    // Reconnect should use lastSeq = 14.
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    const reconnectedWs = MockWebSocket.instances.at(-1);
+    expect(reconnectedWs).not.toBe(activeWs);
+    expect(reconnectedWs.url).toMatch(/since=14$/);
+  });
+});

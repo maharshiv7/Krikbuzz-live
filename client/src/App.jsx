@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AuthModal } from "./components/AuthModal.jsx";
 import { BallFeed } from "./components/BallFeed.jsx";
 import { LeaderboardPanel } from "./components/LeaderboardPanel.jsx";
@@ -19,9 +19,9 @@ import {
   saveUserPredictions,
 } from "./lib/auth.js";
 import {
-  applyBallToMatch,
   evaluatePredictionFromBalls,
   getOpenTarget,
+  matchReducer,
 } from "./lib/matchState.js";
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
@@ -38,8 +38,11 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
 
-  const [match, setMatch] = useState(null);
-  const [balls, setBalls] = useState([]);
+  const [matchState, dispatchMatch] = useReducer(matchReducer, {
+    match: null,
+    balls: [],
+  });
+  const { match, balls } = matchState;
   const [leaderboard, setLeaderboard] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -81,9 +84,11 @@ export default function App() {
         null;
       const orderedBalls = [...(ballsData.balls || [])].sort((a, b) => b.seq - a.seq);
 
-      lastSeqRef.current = demoMatch?.lastSeq ?? orderedBalls[0]?.seq ?? 0;
-      setMatch(demoMatch);
-      setBalls(orderedBalls);
+      lastSeqRef.current = Math.max(
+        demoMatch?.lastSeq ?? 0,
+        orderedBalls[0]?.seq ?? 0
+      );
+      dispatchMatch({ type: "INIT_MATCH", match: demoMatch, balls: orderedBalls });
       setLeaderboard(lbData.leaderboard || []);
     } catch (err) {
       setLoadError(err.message || "Could not load live match data");
@@ -97,18 +102,10 @@ export default function App() {
   }, [loadInitialData]);
 
   const handleBall = useCallback((ball) => {
-    setBalls((prevBalls) => {
-      let nextBalls = prevBalls;
-      setMatch((prevMatch) => {
-        const res = applyBallToMatch(prevMatch, prevBalls, ball);
-        nextBalls = res.balls;
-        if (res.applied) {
-          lastSeqRef.current = res.match.lastSeq;
-        }
-        return res.match;
-      });
-      return nextBalls;
-    });
+    if (typeof ball?.seq === "number" && ball.seq > (lastSeqRef.current ?? 0)) {
+      lastSeqRef.current = ball.seq;
+    }
+    dispatchMatch({ type: "APPLY_BALL", ball });
   }, []);
 
   // Re-evaluate pending client predictions as balls arrive.
@@ -246,9 +243,11 @@ export default function App() {
                 />
                 {wsStatus === "live"
                   ? "Live"
-                  : wsStatus === "reconnecting"
-                    ? "Reconnecting…"
-                    : "Connecting…"}
+                  : wsStatus === "connected"
+                    ? "Waiting for ball…"
+                    : wsStatus === "reconnecting"
+                      ? "Reconnecting…"
+                      : "Connecting…"}
               </p>
             </div>
           </div>

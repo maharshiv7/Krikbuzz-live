@@ -1,6 +1,8 @@
 export const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:4000"
-).replace(/\/+$/, "");
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 export function getWsUrl(matchId, since = 0) {
   const parsed = new URL(API_BASE_URL);

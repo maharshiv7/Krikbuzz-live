@@ -1,7 +1,47 @@
 const BALLS_PER_OVER = 6;
 const MAX_OVERS = 20;
 const BUCKETS = ["0-5", "6-10", "11+"];
-const MAX_FEED_BALLS = 150;
+export const MAX_FEED_BALLS = 150;
+
+export function matchReducer(state, action) {
+  if (action.type === "INIT_MATCH") {
+    const initialMatch = action.match ?? null;
+    const rawBalls = Array.isArray(action.balls) ? action.balls : [];
+    const sortedDesc = [...rawBalls].sort((a, b) => b.seq - a.seq);
+
+    if (!initialMatch) {
+      return { match: null, balls: sortedDesc.slice(0, MAX_FEED_BALLS) };
+    }
+
+    let nextMatch = initialMatch;
+    let nextBalls = sortedDesc.slice(0, MAX_FEED_BALLS);
+
+    // If /balls returned newer balls than /matches, apply them ascending.
+    const newerBalls = sortedDesc
+      .filter((b) => b.seq > (initialMatch.lastSeq ?? 0))
+      .sort((a, b) => a.seq - b.seq);
+    for (const ball of newerBalls) {
+      const res = applyBallToMatch(nextMatch, nextBalls, ball);
+      nextMatch = res.match;
+      nextBalls = res.balls;
+    }
+
+    return { match: nextMatch, balls: nextBalls };
+  }
+
+  if (action.type === "APPLY_BALL") {
+    const res = applyBallToMatch(state.match, state.balls, action.ball);
+    if (!res.applied) {
+      return state;
+    }
+    return {
+      match: res.match,
+      balls: res.balls,
+    };
+  }
+
+  return state;
+}
 
 export function formatOvers(legalBalls) {
   const safe = Math.max(0, legalBalls);
