@@ -78,6 +78,19 @@ export function fetchLeaderboard(matchId) {
   return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`);
 }
 
+export function fetchChatMessages(matchId) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`);
+}
+
+export function postChatMessage(matchId, { text }, token, onUnauthorized) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+    method: "POST",
+    body: { text },
+    token,
+    onUnauthorized,
+  });
+}
+
 export function signupUser({ name, email, password }) {
   return apiRequest("/api/auth/signup", {
     method: "POST",

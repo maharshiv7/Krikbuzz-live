@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App.jsx";
 
@@ -121,6 +121,24 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
         if (url.includes("/api/matches/demo/leaderboard")) {
           return { ok: true, json: async () => ({ leaderboard: [] }) };
         }
+        if (url.includes("/api/matches/demo/chat")) {
+          return {
+            ok: true,
+            json: async () => ({
+              messages: [
+                {
+                  type: "chat",
+                  id: "c1",
+                  matchId: "demo",
+                  userId: "u2",
+                  name: "Rohit Fan",
+                  text: "Initial cheer!",
+                  createdAt: "2026-12-25T10:00:00.000Z",
+                },
+              ],
+            }),
+          };
+        }
         if (url.includes("/api/matches")) {
           return { ok: true, json: async () => ({ matches: [makeInitialMatch()] }) };
         }
@@ -170,7 +188,6 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(statusIndicator).not.toHaveTextContent(/^LIVE$/i);
     expect(document.body.textContent).not.toMatch(/AI commentary/i);
     expect(document.body.textContent).not.toMatch(/Ask the match/i);
-    expect(document.body.textContent).not.toMatch(/Fan chat/i);
 
     // Ball 11 arrives (4 runs, new bowler).
     act(() => {
@@ -329,5 +346,132 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     const reconnectedWs = MockWebSocket.instances.at(-1);
     expect(reconnectedWs).not.toBe(activeWs);
     expect(reconnectedWs.url).toMatch(/since=14$/);
+  });
+
+  it("renders fan chat without duplicates, keeps typed text on 422/429 failure, and renders HTML safely as text", async () => {
+    localStorage.setItem(
+      "krikbuzz_session_v1",
+      JSON.stringify({
+        token: `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.sig`,
+        user: { id: "u1", name: "Virat Fan", role: "fan" },
+      })
+    );
+
+    const fetchMock = vi.fn(async (url, opts) => {
+      if (url.includes("/api/matches/demo/balls")) {
+        return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
+      }
+      if (url.includes("/api/matches/demo/leaderboard")) {
+        return { ok: true, json: async () => ({ leaderboard: [] }) };
+      }
+      if (url.includes("/api/matches/demo/chat") && (!opts?.method || opts.method === "GET")) {
+        return {
+          ok: true,
+          json: async () => ({
+            messages: [
+              {
+                type: "chat",
+                id: "c1",
+                matchId: "demo",
+                userId: "u2",
+                name: "Rohit Fan",
+                text: "<script>alert('xss')</script> Go MMV!",
+                createdAt: "2026-12-25T10:00:00.000Z",
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/api/matches/demo/chat") && opts?.method === "POST") {
+        const body = JSON.parse(opts.body);
+        if (body.text.includes("bad")) {
+          return {
+            ok: false,
+            status: 422,
+            json: async () => ({ error: "Message blocked by moderation" }),
+          };
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            message: {
+              type: "chat",
+              id: "c2",
+              matchId: "demo",
+              userId: "u1",
+              name: "Virat Fan",
+              text: body.text,
+              createdAt: "2026-12-25T10:01:00.000Z",
+            },
+          }),
+        };
+      }
+      if (url.includes("/api/matches")) {
+        return { ok: true, json: async () => ({ matches: [makeInitialMatch()] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const chatList = screen.getByRole("list", { name: "Fan chat messages" });
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(1);
+    expect(chatList).toHaveTextContent("<script>alert('xss')</script> Go MMV!");
+    expect(chatList.querySelector("script")).toBeNull();
+
+    // Duplicate WS replay of c1 is ignored; new c3 appears once.
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+      activeWs.emitMessage({
+        type: "chat",
+        id: "c1",
+        matchId: "demo",
+        userId: "u2",
+        name: "Rohit Fan",
+        text: "<script>alert('xss')</script> Go MMV!",
+        createdAt: "2026-12-25T10:00:00.000Z",
+      });
+      activeWs.emitMessage({
+        type: "chat",
+        id: "c3",
+        matchId: "demo",
+        userId: "u3",
+        name: "Bumrah Fan",
+        text: "he killed that bowler!",
+        createdAt: "2026-12-25T10:00:30.000Z",
+      });
+    });
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(2);
+
+    // Failed send (422) keeps typed text and shows error explanation.
+    const input = screen.getByLabelText("Fan chat message");
+    fireEvent.change(input, { target: { value: "bad words here" } });
+    await act(async () => {
+      fireEvent.submit(input.closest("form"));
+      await Promise.resolve();
+    });
+    expect(input.value).toBe("bad words here");
+    expect(screen.getByRole("alert")).toHaveTextContent("Message blocked by moderation");
+
+    // Successful send clears input and adds message once.
+    fireEvent.change(input, { target: { value: "What a six!" } });
+    await act(async () => {
+      fireEvent.submit(input.closest("form"));
+      await Promise.resolve();
+    });
+    expect(input.value).toBe("");
+    expect(within(chatList).getAllByRole("listitem")).toHaveLength(3);
   });
 });

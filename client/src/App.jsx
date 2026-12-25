@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AuthModal } from "./components/AuthModal.jsx";
 import { BallFeed } from "./components/BallFeed.jsx";
+import { ChatPanel } from "./components/ChatPanel.jsx";
 import { LeaderboardPanel } from "./components/LeaderboardPanel.jsx";
 import { PredictionPanel } from "./components/PredictionPanel.jsx";
 import { ScoreboardCard } from "./components/ScoreboardCard.jsx";
 import { ScorecardPanel } from "./components/ScorecardPanel.jsx";
 import {
   fetchBalls,
+  fetchChatMessages,
   fetchLeaderboard,
   fetchMatches,
   placePrediction,
+  postChatMessage,
   simulateBall,
 } from "./lib/api.js";
 import {
@@ -63,6 +66,9 @@ export default function App() {
   });
   const { match, balls, inningsBalls } = matchState;
   const [leaderboard, setLeaderboard] = useState([]);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [sendingChat, setSendingChat] = useState(false);
+  const [chatError, setChatError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
@@ -91,10 +97,11 @@ export default function App() {
     setLoading(true);
     setLoadError("");
     try {
-      const [matchesData, ballsData, lbData] = await Promise.all([
+      const [matchesData, ballsData, lbData, chatData] = await Promise.all([
         fetchMatches(),
         fetchBalls(MATCH_ID, 0),
         fetchLeaderboard(MATCH_ID),
+        fetchChatMessages(MATCH_ID).catch(() => ({ messages: [] })),
       ]);
 
       const demoMatch =
@@ -109,6 +116,7 @@ export default function App() {
       );
       dispatchMatch({ type: "INIT_MATCH", match: demoMatch, balls: orderedBalls });
       setLeaderboard(lbData.leaderboard || []);
+      setChatMessages((chatData.messages || []).slice(-100));
     } catch (err) {
       setLoadError(err.message || "Could not load live match data");
     } finally {
@@ -149,6 +157,18 @@ export default function App() {
     });
   }, [balls, user?.id]);
 
+  const handleChatMessage = useCallback((chatMsg) => {
+    if (!chatMsg?.id) {
+      return;
+    }
+    setChatMessages((prev) => {
+      if (prev.some((existing) => existing.id === chatMsg.id)) {
+        return prev;
+      }
+      return [...prev, chatMsg].slice(-100);
+    });
+  }, []);
+
   const wsStatus = useMatchSocket({
     matchId: MATCH_ID,
     enabled: !loading && !loadError && Boolean(match),
@@ -157,6 +177,7 @@ export default function App() {
     onLeaderboard: useCallback((nextLeaderboard) => {
       setLeaderboard(nextLeaderboard);
     }, []),
+    onChat: handleChatMessage,
   });
 
   const openTarget = useMemo(() => getOpenTarget(match), [match]);
@@ -228,6 +249,34 @@ export default function App() {
       setSimulateError(err.message || "Failed to bowl ball");
     } finally {
       setSimulating(false);
+    }
+  }
+
+  async function handleSendChat(text) {
+    if (!token) {
+      setAuthMode("login");
+      setAuthModalOpen(true);
+      return false;
+    }
+
+    setSendingChat(true);
+    setChatError("");
+    try {
+      const res = await postChatMessage(
+        MATCH_ID,
+        { text },
+        token,
+        handleSessionExpired
+      );
+      if (res?.message) {
+        handleChatMessage(res.message);
+      }
+      return true;
+    } catch (err) {
+      setChatError(err.message || "Could not send message");
+      return false;
+    } finally {
+      setSendingChat(false);
     }
   }
 
@@ -406,7 +455,7 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
-              <div className="min-w-0 space-y-5">
+              <div className="min-w-0 space-y-5 lg:col-start-1">
                 <ScoreboardCard
                   match={match}
                   inningsBalls={inningsBalls}
@@ -416,22 +465,6 @@ export default function App() {
                   simulating={simulating}
                   simulateError={simulateError}
                 />
-
-                {/* On phones, show Predictions right under the scoreboard before tabs */}
-                <div className="lg:hidden">
-                  <PredictionPanel
-                    openTarget={openTarget}
-                    user={user}
-                    predictionsByKey={predictionsByKey}
-                    submittingBucket={submittingBucket}
-                    error={predictionError}
-                    onPredict={handlePredict}
-                    onOpenAuth={() => {
-                      setAuthMode("login");
-                      setAuthModalOpen(true);
-                    }}
-                  />
-                </div>
 
                 <section
                   aria-label="Match details"
@@ -508,8 +541,10 @@ export default function App() {
                 </section>
               </div>
 
-              {/* Right column on desktop: Predictions + reserved space for future M5/M6 */}
-              <aside className="hidden space-y-5 lg:block" aria-label="Match sidebar">
+              <aside
+                className="space-y-5 lg:col-start-2 lg:row-start-1"
+                aria-label="Match sidebar"
+              >
                 <PredictionPanel
                   openTarget={openTarget}
                   user={user}
@@ -517,6 +552,18 @@ export default function App() {
                   submittingBucket={submittingBucket}
                   error={predictionError}
                   onPredict={handlePredict}
+                  onOpenAuth={() => {
+                    setAuthMode("login");
+                    setAuthModalOpen(true);
+                  }}
+                />
+                <ChatPanel
+                  messages={chatMessages}
+                  user={user}
+                  currentUserId={user?.id}
+                  sending={sendingChat}
+                  error={chatError}
+                  onSend={handleSendChat}
                   onOpenAuth={() => {
                     setAuthMode("login");
                     setAuthModalOpen(true);

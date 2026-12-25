@@ -32,20 +32,14 @@ export function PredictionPanel({
       aria-label="Over predictions"
       className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700"
-          >
-            ◎
-          </span>
-          <h2 className="text-sm font-bold text-slate-900">Predict the over</h2>
-        </div>
-
-        <span className="rounded-full bg-[#ecfccb] px-2.5 py-0.5 text-xs font-bold text-[#3f6212]">
-          +10 pts
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700"
+        >
+          ◎
         </span>
+        <h2 className="text-sm font-bold text-slate-900">Predict the over</h2>
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">
