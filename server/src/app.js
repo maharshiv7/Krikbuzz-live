@@ -5,14 +5,43 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createMatchesRouter } from "./routes/matches.js";
 
-export function createApp({ jwtSecret, simulator = null, predictionService = null }) {
+function createCorsMiddleware(corsOrigins = []) {
+  if (!corsOrigins || corsOrigins.length === 0) {
+    return cors();
+  }
+
+  const allowed = new Set(corsOrigins.map((origin) => origin.replace(/\/+$/, "")));
+
+  return cors({
+    origin(origin, callback) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      const normalized = origin.replace(/\/+$/, "");
+      const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
+        normalized
+      );
+      if (isLocalhost || allowed.has(normalized)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+  });
+}
+
+export function createApp({
+  jwtSecret,
+  simulator = null,
+  predictionService = null,
+  corsOrigins = [],
+}) {
   if (!jwtSecret || typeof jwtSecret !== "string") {
     throw new Error("createApp requires a non-empty jwtSecret");
   }
 
   const app = express();
 
-  app.use(cors());
+  app.use(createCorsMiddleware(corsOrigins));
   app.use(express.json({ limit: "100kb" }));
 
   app.use("/api/health", createHealthRouter());

@@ -37,6 +37,7 @@ async function startServer() {
     jwtSecret: env.JWT_SECRET,
     simulator,
     predictionService,
+    corsOrigins: env.CORS_ORIGINS,
   });
   const server = http.createServer(app);
   const wsHub = attachWebSocketServer({ server, simulator, predictionService });

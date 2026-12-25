@@ -32,6 +32,16 @@ const envSchema = z.object({
     .min(1, "PORT must be between 1 and 65535")
     .max(65535, "PORT must be between 1 and 65535")
     .default(4000),
+  CORS_ORIGINS: z
+    .string()
+    .optional()
+    .default("")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((item) => item.trim().replace(/\/+$/, ""))
+        .filter(Boolean)
+    ),
 });
 
 export function validateEnv(source = process.env) {
