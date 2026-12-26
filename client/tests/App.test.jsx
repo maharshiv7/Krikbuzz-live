@@ -1165,4 +1165,140 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     });
     expect(screen.getByRole("heading", { name: "Match Centre" })).toBeInTheDocument();
   });
+
+  it("shows saved offline scorecard on offline reload, disables Predictions/Chat/Ask, and syncs missed balls without duplicates on reconnect", async () => {
+    // 1. Seed a logged-in fan session and load online first so scorecard snapshot saves.
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const fakePayload = btoa(JSON.stringify({ sub: "fan-1", role: "fan", exp: futureExp }));
+    const fakeToken = `hdr.${fakePayload}.sig`;
+    localStorage.setItem(
+      "krikbuzz_session_v1",
+      JSON.stringify({
+        token: fakeToken,
+        user: { id: "fan-1", name: "Offline Tester", email: "off@example.com", role: "fan" },
+      })
+    );
+
+    const ball11 = {
+      type: "ball",
+      matchId: "demo",
+      seq: 11,
+      matchNumber: 1,
+      innings: 1,
+      over: 3,
+      ballInOver: 1,
+      isLegal: true,
+      striker: "Aarav Kulkarni",
+      nonStriker: "Rohan Deshmukh",
+      bowler: "Samarth Hegde",
+      batterRuns: 6,
+      extras: 0,
+      extraType: null,
+      wicket: null,
+      inningsEnded: false,
+      matchEnded: false,
+      commentary: "Six over long-on!",
+      commentarySource: "template",
+      timestamp: "2026-12-26T10:00:12Z",
+    };
+
+    const firstUnmount = render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("12/1")).toBeInTheDocument();
+    // Ensure offline cache does NOT contain auth tokens or user emails.
+    const cachedRaw = localStorage.getItem("krikbuzz_offline_match_v1_demo");
+    expect(cachedRaw).toBeTruthy();
+    expect(cachedRaw).not.toContain(fakeToken);
+    expect(cachedRaw).not.toContain("off@example.com");
+
+    firstUnmount.unmount();
+
+    // 2. Simulate full page reload while browser is offline!
+    const onLineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Saved scorecard renders cleanly with batter/bowler info, clearly marked Offline with saved time.
+    const scoreboard = screen.getByLabelText("Live scoreboard");
+    expect(scoreboard).toHaveTextContent("12/1");
+    expect(scoreboard).toHaveTextContent("Aarav Kulkarni");
+    expect(scoreboard).toHaveTextContent("Samarth Hegde");
+    expect(scoreboard).toHaveTextContent(/Offline • Saved/i);
+    expect(screen.getByLabelText("Connection status")).toHaveTextContent("OFFLINE");
+    expect(screen.getByText(/Offline — showing last saved scorecard/i)).toBeInTheDocument();
+
+    // Predictions, Ask, and Fan Chat are disabled while offline.
+    const predictPanel = screen.getByLabelText("Over predictions");
+    expect(within(predictPanel).getByRole("button", { name: "0-5" })).toBeDisabled();
+    expect(within(predictPanel).getByRole("button", { name: "6-10" })).toBeDisabled();
+    expect(within(predictPanel).getByRole("button", { name: "11+" })).toBeDisabled();
+    expect(within(predictPanel).getByText(/predictions are disabled/i)).toBeInTheDocument();
+
+    const askPanel = screen.getByLabelText("Ask the match");
+    expect(within(askPanel).getByPlaceholderText(/Ask disabled while offline/i)).toBeDisabled();
+    expect(within(askPanel).getByRole("button", { name: "Ask" })).toBeDisabled();
+
+    const chatPanel = screen.getByLabelText("Fan chat");
+    expect(within(chatPanel).getByPlaceholderText(/Chat disabled while offline/i)).toBeDisabled();
+    expect(within(chatPanel).getByRole("button", { name: "Send" })).toBeDisabled();
+
+    // 3. Reconnect: missed ball seq=11 (plus duplicate seq=10) returned by /balls?since=10.
+    onLineSpy.mockReturnValue(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (url.includes("/api/matches/demo/balls")) {
+          return {
+            ok: true,
+            json: async () => ({ balls: [makeInitialBalls()[0], ball11] }),
+          };
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches/demo/chat")) {
+          return { ok: true, json: async () => ({ messages: [] }) };
+        }
+        if (url.includes("/api/matches")) {
+          const updatedMatch = makeInitialMatch();
+          updatedMatch.lastSeq = 11;
+          updatedMatch.scorecard = {
+            runs: 18,
+            wickets: 1,
+            legalBalls: 13,
+            overs: "2.1",
+            runRate: 8.31,
+            target: null,
+          };
+          updatedMatch.lastBall = ball11;
+          return { ok: true, json: async () => ({ matches: [updatedMatch] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+      })
+    );
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Missed ball applied (12/1 -> 18/1, 2.0 -> 2.1 ov) and controls re-enabled.
+    expect(screen.getByText("18/1")).toBeInTheDocument();
+    expect(screen.getByText(/\(2\.1 ov\)/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Six over long-on!/i)).toHaveLength(1);
+    expect(within(predictPanel).getByRole("button", { name: "6-10" })).not.toBeDisabled();
+    expect(within(askPanel).getByPlaceholderText(/Who is the top scorer\?/i)).not.toBeDisabled();
+    expect(within(askPanel).getByRole("button", { name: "Who is the top scorer?" })).not.toBeDisabled();
+    expect(within(chatPanel).getByPlaceholderText(/Cheer for your team/i)).not.toBeDisabled();
+
+    onLineSpy.mockRestore();
+  });
 });

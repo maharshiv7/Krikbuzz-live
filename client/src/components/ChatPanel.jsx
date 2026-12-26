@@ -10,6 +10,7 @@ export function ChatPanel({
   fetchError = "",
   onRetry = null,
   error,
+  offline = false,
   onSend,
   onOpenAuth,
 }) {
@@ -54,7 +55,7 @@ export function ChatPanel({
   async function handleSubmit(event) {
     event.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || submitLockRef.current) {
+    if (offline || !trimmed || submitLockRef.current) {
       return;
     }
     submitLockRef.current = true;
@@ -175,13 +176,20 @@ export function ChatPanel({
         </div>
       )}
 
+      {offline && (
+        <p role="status" className="mt-3 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-800">
+          Offline — fan chat is disabled until you reconnect.
+        </p>
+      )}
+
       {!user ? (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
           <p className="text-xs text-slate-700">Sign in to join fan chat.</p>
           <button
             type="button"
+            disabled={offline}
             onClick={onOpenAuth}
-            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55"
           >
             Log in
           </button>
@@ -199,12 +207,13 @@ export function ChatPanel({
               onChange={(e) => setText(e.target.value)}
               onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
               maxLength={MAX_CHAT_CHARS}
-              placeholder="Cheer for your team…"
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500"
+              disabled={offline}
+              placeholder={offline ? "Chat disabled while offline" : "Cheer for your team…"}
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 disabled:bg-slate-50"
             />
             <button
               type="submit"
-              disabled={text.trim().length === 0}
+              disabled={offline || text.trim().length === 0}
               className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55"
             >
               Send

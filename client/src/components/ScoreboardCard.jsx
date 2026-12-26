@@ -1,4 +1,5 @@
 import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchState.js";
+import { formatSavedTime } from "../lib/offlineCache.js";
 import { computeWinProbabilityFromMatch } from "../lib/winProbability.js";
 import { WinProbabilityBar } from "./WinProbabilityBar.jsx";
 
@@ -112,6 +113,8 @@ export function ScoreboardCard({
   inningsBalls,
   scorecardData,
   user,
+  offline = false,
+  savedAt = null,
   onSimulate,
   simulating,
   simulateError,
@@ -177,16 +180,26 @@ export function ScoreboardCard({
             </span>
           </div>
 
-          {isAdmin && !isCompleted && (
-            <button
-              type="button"
-              onClick={onSimulate}
-              disabled={simulating}
-              className="rounded-lg bg-[#a3e635] px-3 py-1.5 text-xs font-bold text-[#0b1630] shadow-sm transition hover:bg-[#bef264] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {simulating ? "Bowling…" : "Bowl a ball"}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {offline && (
+              <span
+                role="status"
+                className="rounded-md border border-rose-300/60 bg-rose-950/80 px-2 py-1 text-[11px] font-bold text-rose-100"
+              >
+                Offline • Saved {formatSavedTime(savedAt)}
+              </span>
+            )}
+            {isAdmin && !isCompleted && (
+              <button
+                type="button"
+                onClick={onSimulate}
+                disabled={simulating || offline}
+                className="rounded-lg bg-[#a3e635] px-3 py-1.5 text-xs font-bold text-[#0b1630] shadow-sm transition hover:bg-[#bef264] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {simulating ? "Bowling…" : "Bowl a ball"}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">

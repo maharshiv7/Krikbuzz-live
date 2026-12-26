@@ -32,6 +32,13 @@ import {
   getOpenTarget,
   matchReducer,
 } from "./lib/matchState.js";
+import {
+  formatSavedTime,
+  loadOfflineMatches,
+  loadOfflineMatchSnapshot,
+  saveOfflineMatches,
+  saveOfflineMatchSnapshot,
+} from "./lib/offlineCache.js";
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
 const TABS = ["live", "scorecard", "commentary", "playing-xi"];
@@ -128,8 +135,17 @@ export default function App() {
   const [simulating, setSimulating] = useState(false);
   const [simulateError, setSimulateError] = useState("");
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [browserOffline, setBrowserOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false
+  );
+  const [lastSavedAt, setLastSavedAt] = useState(null);
+  const [homeSavedAt, setHomeSavedAt] = useState(null);
+  const [showingOfflineCache, setShowingOfflineCache] = useState(false);
 
   const lastSeqRef = useRef(0);
+  const matchRef = useRef(null);
+  matchRef.current = match;
+  const syncInFlightRef = useRef(null);
   const tabRefs = useRef({});
   const activeMatchId = route.matchId;
 
@@ -173,16 +189,41 @@ export default function App() {
   }, []);
 
   const loadHomeMatches = useCallback(async ({ silent = false } = {}) => {
+    const isNavOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (isNavOffline) {
+      const cached = loadOfflineMatches();
+      if (cached?.matches?.length) {
+        setHomeMatches(cached.matches);
+        setHomeSavedAt(cached.savedAt);
+        setHomeError("");
+      } else if (!silent) {
+        setHomeError("You are offline and no saved matches are available yet.");
+      }
+      if (!silent) {
+        setHomeLoading(false);
+      }
+      return;
+    }
+
     if (!silent) {
       setHomeLoading(true);
       setHomeError("");
     }
     try {
       const data = await fetchMatches();
-      setHomeMatches(data.matches || []);
+      const nextMatches = data.matches || [];
+      setHomeMatches(nextMatches);
       setHomeError("");
+      const savedAt = new Date().toISOString();
+      saveOfflineMatches(nextMatches, savedAt);
+      setHomeSavedAt(savedAt);
     } catch (err) {
-      if (!silent) {
+      const cached = loadOfflineMatches();
+      if (cached?.matches?.length) {
+        setHomeMatches(cached.matches);
+        setHomeSavedAt(cached.savedAt);
+        setHomeError("");
+      } else if (!silent) {
         setHomeError(err.message || "Could not load matches");
       }
     } finally {
@@ -262,6 +303,43 @@ export default function App() {
     setSimulateError("");
     setChatError("");
     setActiveTab("live");
+
+    const applyOfflineFallback = (fallbackErr = null) => {
+      const cached = loadOfflineMatchSnapshot(activeMatchId);
+      if (cached?.match) {
+        const cachedBalls = [...(cached.balls || [])].sort((a, b) => b.seq - a.seq);
+        lastSeqRef.current = Math.max(
+          cached.match.lastSeq ?? 0,
+          cachedBalls[0]?.seq ?? 0
+        );
+        dispatchMatch({
+          type: "INIT_MATCH",
+          match: cached.match,
+          balls: cachedBalls,
+        });
+        setLastSavedAt(cached.savedAt);
+        setShowingOfflineCache(true);
+        setLoadError("");
+        setBallsError("");
+        return true;
+      }
+      if (fallbackErr) {
+        setLoadError(fallbackErr.message || "Could not load live match data");
+      } else {
+        setLoadError("You are offline and no saved scorecard is stored for this match yet.");
+      }
+      return false;
+    };
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      applyOfflineFallback();
+      setLoading(false);
+      setBallsLoading(false);
+      setLeaderboardLoading(false);
+      setChatLoading(false);
+      return;
+    }
+
     setBallsLoading(true);
     setLeaderboardLoading(true);
     setChatLoading(true);
@@ -279,15 +357,23 @@ export default function App() {
         chatPromise,
       ]);
 
+      saveOfflineMatches(matchesData.matches || []);
+
       const selectedMatch =
         matchesData.matches?.find((m) => m.id === activeMatchId) || null;
 
-      const rawBalls = ballsRes?.__err ? [] : ballsRes.balls || [];
+      let rawBalls = ballsRes?.__err ? [] : ballsRes.balls || [];
+      if (ballsRes?.__err) {
+        const cached = loadOfflineMatchSnapshot(activeMatchId);
+        if (cached?.match?.matchNumber === selectedMatch?.matchNumber && cached.balls?.length) {
+          rawBalls = cached.balls;
+          setLastSavedAt(cached.savedAt);
+        } else {
+          setBallsError(ballsRes.__err.message || "Could not load ball commentary");
+        }
+      }
       const orderedBalls = [...rawBalls].sort((a, b) => b.seq - a.seq);
 
-      if (ballsRes?.__err) {
-        setBallsError(ballsRes.__err.message || "Could not load ball commentary");
-      }
       if (lbRes?.__err) {
         setLeaderboardError(lbRes.__err.message || "Could not load leaderboard");
       } else {
@@ -303,9 +389,19 @@ export default function App() {
         selectedMatch?.lastSeq ?? 0,
         orderedBalls[0]?.seq ?? 0
       );
+      setShowingOfflineCache(false);
       dispatchMatch({ type: "INIT_MATCH", match: selectedMatch, balls: orderedBalls });
+      if (selectedMatch) {
+        const savedAt = saveOfflineMatchSnapshot(activeMatchId, {
+          match: selectedMatch,
+          balls: orderedBalls,
+        });
+        if (savedAt) {
+          setLastSavedAt(savedAt);
+        }
+      }
     } catch (err) {
-      setLoadError(err.message || "Could not load live match data");
+      applyOfflineFallback(err);
     } finally {
       setLoading(false);
       setBallsLoading(false);
@@ -381,7 +477,85 @@ export default function App() {
     dispatchMatch({ type: "APPLY_COMMENTARY", payload: commentaryMsg });
   }, []);
 
+  useEffect(() => {
+    if (
+      route.view === "match" &&
+      activeMatchId &&
+      match &&
+      match.id === activeMatchId &&
+      !browserOffline &&
+      !showingOfflineCache
+    ) {
+      const savedAt = saveOfflineMatchSnapshot(activeMatchId, { match, balls });
+      if (savedAt) {
+        setLastSavedAt(savedAt);
+      }
+    }
+  }, [route.view, activeMatchId, match, balls, browserOffline, showingOfflineCache]);
+
+  const syncMissedBalls = useCallback(async () => {
+    if (!activeMatchId) return;
+    if (syncInFlightRef.current) {
+      return syncInFlightRef.current;
+    }
+    const since = lastSeqRef.current ?? 0;
+    const task = (async () => {
+      try {
+        const [matchesRes, missedBallsRes] = await Promise.all([
+          fetchMatches().catch(() => null),
+          fetchBalls(activeMatchId, since).catch(() => null),
+        ]);
+
+        if (matchesRes?.matches) {
+          saveOfflineMatches(matchesRes.matches);
+        }
+
+        const serverMatch =
+          matchesRes?.matches?.find((m) => m.id === activeMatchId) || null;
+        const missed = missedBallsRes?.balls || [];
+
+        if (serverMatch && matchRef.current && serverMatch.matchNumber !== matchRef.current.matchNumber) {
+          const freshBallsRes = await fetchBalls(activeMatchId, 0).catch(() => null);
+          const freshBalls = [...(freshBallsRes?.balls || [])].sort((a, b) => b.seq - a.seq);
+          lastSeqRef.current = Math.max(
+            serverMatch.lastSeq ?? 0,
+            freshBalls[0]?.seq ?? 0
+          );
+          dispatchMatch({
+            type: "INIT_MATCH",
+            match: serverMatch,
+            balls: freshBalls,
+          });
+        } else if (missed.length > 0) {
+          const maxMissedSeq = missed.reduce(
+            (max, b) => (typeof b.seq === "number" && b.seq > max ? b.seq : max),
+            since
+          );
+          if (maxMissedSeq > (lastSeqRef.current ?? 0)) {
+            lastSeqRef.current = maxMissedSeq;
+          }
+          dispatchMatch({ type: "MERGE_BALLS", balls: missed });
+        } else if (serverMatch && (serverMatch.lastSeq ?? 0) > (lastSeqRef.current ?? 0)) {
+          lastSeqRef.current = serverMatch.lastSeq;
+          dispatchMatch({
+            type: "INIT_MATCH",
+            match: serverMatch,
+            balls: [...(missedBallsRes?.balls || [])].sort((a, b) => b.seq - a.seq),
+          });
+        }
+
+        setShowingOfflineCache(false);
+        setBallsError("");
+      } finally {
+        syncInFlightRef.current = null;
+      }
+    })();
+    syncInFlightRef.current = task;
+    return task;
+  }, [activeMatchId]);
+
   const handleReconnect = useCallback(() => {
+    setBrowserOffline(false);
     if (route.view === "home") {
       loadHomeMatches();
       return;
@@ -390,22 +564,55 @@ export default function App() {
       loadInitialMatch();
       return;
     }
+    syncMissedBalls();
     loadLeaderboardOnly();
-    if (ballsError) {
-      loadBallsOnly();
-    }
     if (chatFetchError) {
       loadChatOnly();
     }
   }, [
     route.view,
     loadError,
-    ballsError,
     chatFetchError,
     loadHomeMatches,
     loadInitialMatch,
+    syncMissedBalls,
     loadLeaderboardOnly,
-    loadBallsOnly,
+    loadChatOnly,
+  ]);
+
+  useEffect(() => {
+    const onOffline = () => {
+      setBrowserOffline(true);
+    };
+    const onOnline = () => {
+      setBrowserOffline(false);
+      if (route.view === "match" && activeMatchId && !loading) {
+        if (loadError) {
+          loadInitialMatch();
+        } else {
+          syncMissedBalls();
+          loadLeaderboardOnly();
+          if (chatFetchError) {
+            loadChatOnly();
+          }
+        }
+      }
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [
+    route.view,
+    activeMatchId,
+    loading,
+    loadError,
+    chatFetchError,
+    loadInitialMatch,
+    syncMissedBalls,
+    loadLeaderboardOnly,
     loadChatOnly,
   ]);
 
@@ -606,10 +813,11 @@ export default function App() {
   }
 
   const isCompletedMatch = match?.status === "completed";
-  const statusLabel = isCompletedMatch
-    ? "COMPLETED"
-    : wsStatus === "offline"
-      ? "OFFLINE"
+  const isOffline = browserOffline || wsStatus === "offline" || showingOfflineCache;
+  const statusLabel = isOffline
+    ? "OFFLINE"
+    : isCompletedMatch
+      ? "COMPLETED"
       : wsStatus === "live"
         ? "LIVE"
         : wsStatus === "connected"
@@ -647,23 +855,23 @@ export default function App() {
             </button>
             <span
               className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider ${
-                route.view === "match" && isLiveMatch && wsStatus === "live"
-                  ? "bg-[#a3e635] text-[#0b1630]"
-                  : route.view === "match" && isLiveMatch && wsStatus === "offline"
-                    ? "bg-rose-200 text-rose-950"
+                isOffline
+                  ? "bg-rose-200 text-rose-950"
+                  : route.view === "match" && isLiveMatch && wsStatus === "live"
+                    ? "bg-[#a3e635] text-[#0b1630]"
                     : route.view === "match" && isLiveMatch && wsStatus === "reconnecting"
                       ? "bg-amber-300 text-[#0b1630]"
                       : "bg-slate-700 text-slate-100"
               }`}
             >
-              {route.view === "home"
-                ? "CENTRE"
-                : isCompletedMatch
-                  ? "RESULT"
-                  : wsStatus === "live"
-                    ? "LIVE"
-                    : wsStatus === "offline"
-                      ? "OFFLINE"
+              {isOffline
+                ? "OFFLINE"
+                : route.view === "home"
+                  ? "CENTRE"
+                  : isCompletedMatch
+                    ? "RESULT"
+                    : wsStatus === "live"
+                      ? "LIVE"
                       : "MATCH"}
             </span>
           </div>
@@ -740,6 +948,8 @@ export default function App() {
             loading={homeLoading}
             slowWakeup={slowWakeup}
             error={homeError}
+            offline={browserOffline}
+            savedAt={homeSavedAt}
             onRetry={() => loadHomeMatches()}
             onOpenMatch={(id) => navigate(`/matches/${encodeURIComponent(id)}`)}
           />
@@ -755,17 +965,18 @@ export default function App() {
               </button>
             </div>
 
-            {isLiveMatch && wsStatus === "offline" && !loading && (
+            {isOffline && !loading && (
               <div
                 role="status"
                 aria-live="polite"
                 className="mb-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900"
               >
-                You are offline. Waiting for internet connection to resume live updates…
+                Offline — showing last saved scorecard
+                {lastSavedAt ? ` (saved at ${formatSavedTime(lastSavedAt)})` : ""}. Live updates, predictions, chat, and Ask will resume when you reconnect.
               </div>
             )}
 
-            {isLiveMatch && wsStatus === "reconnecting" && !loading && (
+            {isLiveMatch && !isOffline && wsStatus === "reconnecting" && !loading && (
               <div
                 role="status"
                 aria-live="polite"
@@ -905,6 +1116,8 @@ export default function App() {
                       inningsBalls={inningsBalls}
                       scorecardData={scorecardData}
                       user={user}
+                      offline={isOffline}
+                      savedAt={lastSavedAt}
                       onSimulate={handleSimulate}
                       simulating={simulating}
                       simulateError={simulateError}
@@ -1056,6 +1269,7 @@ export default function App() {
                       predictionsByKey={predictionsByKey}
                       submittingBucket={submittingBucket}
                       error={predictionError}
+                      offline={isOffline}
                       onPredict={handlePredict}
                       onOpenAuth={() => {
                         setAuthMode("login");
@@ -1066,6 +1280,7 @@ export default function App() {
                       asking={askingMatch}
                       answer={askAnswer}
                       error={askError}
+                      offline={isOffline}
                       onAsk={handleAskMatch}
                     />
                     <ChatPanel
@@ -1076,6 +1291,7 @@ export default function App() {
                       fetchError={chatFetchError}
                       onRetry={loadChatOnly}
                       error={chatError}
+                      offline={isOffline}
                       onSend={handleSendChat}
                       onOpenAuth={() => {
                         setAuthMode("login");

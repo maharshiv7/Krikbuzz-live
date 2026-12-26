@@ -1,8 +1,12 @@
+import { formatSavedTime } from "../lib/offlineCache.js";
+
 export function HomePage({
   matches,
   loading,
   slowWakeup,
   error,
+  offline = false,
+  savedAt = null,
   onRetry,
   onOpenMatch,
 }) {
@@ -69,6 +73,16 @@ export function HomePage({
           </p>
         </div>
       </div>
+
+      {offline && matches.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900"
+        >
+          Offline — showing saved matches (last saved at {formatSavedTime(savedAt)}).
+        </div>
+      )}
 
       {matches.length === 0 ? (
         <div

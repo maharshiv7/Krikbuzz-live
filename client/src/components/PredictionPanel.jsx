@@ -13,6 +13,7 @@ export function PredictionPanel({
   predictionsByKey,
   submittingBucket,
   error,
+  offline = false,
   onPredict,
   onOpenAuth,
 }) {
@@ -62,7 +63,7 @@ export function PredictionPanel({
     .slice(0, 4);
 
   async function handleSelect(bucket) {
-    if (clickLockRef.current || submittingBucket || existingForOpen) {
+    if (offline || clickLockRef.current || submittingBucket || existingForOpen) {
       return;
     }
     clickLockRef.current = true;
@@ -95,14 +96,22 @@ export function PredictionPanel({
         </p>
         <span
           className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-            existingForOpen
-              ? "bg-amber-100 text-amber-900"
-              : "bg-blue-50 text-blue-700"
+            offline
+              ? "bg-rose-100 text-rose-900"
+              : existingForOpen
+                ? "bg-amber-100 text-amber-900"
+                : "bg-blue-50 text-blue-700"
           }`}
         >
-          {existingForOpen ? "Locked" : "Open"}
+          {offline ? "Offline" : existingForOpen ? "Locked" : "Open"}
         </span>
       </div>
+
+      {offline && (
+        <p role="status" className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-800">
+          Offline — predictions are disabled until you reconnect.
+        </p>
+      )}
 
       {!user ? (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -111,8 +120,9 @@ export function PredictionPanel({
           </p>
           <button
             type="button"
+            disabled={offline}
             onClick={onOpenAuth}
-            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
+            className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55"
           >
             Log in
           </button>
@@ -122,7 +132,7 @@ export function PredictionPanel({
           {BUCKETS.map((b) => {
             const isSelected = existingForOpen?.bucket === b.id;
             const isBusy = submittingBucket === b.id;
-            const disabled = Boolean(existingForOpen) || Boolean(submittingBucket);
+            const disabled = offline || Boolean(existingForOpen) || Boolean(submittingBucket);
 
             return (
               <button

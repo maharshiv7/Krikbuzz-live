@@ -7,14 +7,14 @@ const QUICK_QUESTIONS = [
   "What happened in the last over?",
 ];
 
-export function AskPanel({ asking, answer, error, onAsk }) {
+export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
   const [question, setQuestion] = useState("");
   const [lastAsked, setLastAsked] = useState("");
   const submitLockRef = useRef(false);
 
   async function submitQuestion(text) {
     const trimmed = text.trim();
-    if (!trimmed || asking || submitLockRef.current) {
+    if (offline || !trimmed || asking || submitLockRef.current) {
       return;
     }
     submitLockRef.current = true;
@@ -59,13 +59,13 @@ export function AskPanel({ asking, answer, error, onAsk }) {
             onChange={(e) => setQuestion(e.target.value)}
             onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
             maxLength={MAX_ASK_CHARS}
-            placeholder="Who is the top scorer?"
-            disabled={asking}
+            placeholder={offline ? "Ask disabled while offline" : "Who is the top scorer?"}
+            disabled={asking || offline}
             className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 disabled:bg-slate-50"
           />
           <button
             type="submit"
-            disabled={asking || question.trim().length === 0}
+            disabled={offline || asking || question.trim().length === 0}
             className="shrink-0 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55"
           >
             {asking ? "Asking…" : "Ask"}
@@ -73,12 +73,18 @@ export function AskPanel({ asking, answer, error, onAsk }) {
         </div>
       </form>
 
+      {offline && (
+        <p role="status" className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-800">
+          Offline — Ask the match is disabled until you reconnect.
+        </p>
+      )}
+
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {QUICK_QUESTIONS.map((q) => (
           <button
             key={q}
             type="button"
-            disabled={asking}
+            disabled={asking || offline}
             onClick={() => {
               setQuestion(q);
               submitQuestion(q);
