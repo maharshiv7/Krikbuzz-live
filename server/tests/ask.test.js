@@ -391,4 +391,101 @@ describe("Ask the match API", () => {
       "Aarav Kulkarni"
     );
   });
+
+  it("answers 20 realistic fan questions across 1st and 2nd innings accurately (including 'first inning\\'s', combined figures, and win probability)", async () => {
+    // Build realistic Innings 1 (6 legal balls, ends all out for 18: 4 + 6 + 4 + 2 + 2 = 18, then wickets)
+    // Match #1: Innings 1 batting = Mumbai ke Maharathi, bowling = Bangalore Blasters.
+    await simulator.simulateNextBall({ batterRuns: 4, extras: 0, extraType: null, wicket: null }); // Aarav 4
+    await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null }); // Aarav 10
+    await simulator.simulateNextBall({ batterRuns: 4, extras: 0, extraType: null, wicket: null }); // Aarav 14
+    await simulator.simulateNextBall({ batterRuns: 2, extras: 0, extraType: null, wicket: null }); // Aarav 16
+    await simulator.simulateNextBall({ batterRuns: 1, extras: 0, extraType: null, wicket: null }); // Aarav 17, Rohan on strike
+    await simulator.simulateNextBall({ batterRuns: 1, extras: 0, extraType: null, wicket: null }); // Rohan 1, over 1 ends (18/0), bowler changes
+    // Take 10 wickets on 0 runs to close Innings 1 at 18/10 (target = 19).
+    for (let i = 0; i < 10; i += 1) {
+      await simulator.simulateNextBall({
+        batterRuns: 0,
+        extras: 0,
+        extraType: null,
+        wicket: { kind: "bowled" },
+      });
+    }
+
+    // Innings 2: Bangalore Blasters chasing 19 -> bowl 3 deliveries (Ishaan Verma 6 + 2 = 8, bowler gets 1 wicket).
+    await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null });
+    await simulator.simulateNextBall({ batterRuns: 2, extras: 0, extraType: null, wicket: null });
+    await simulator.simulateNextBall({
+      batterRuns: 0,
+      extras: 0,
+      extraType: null,
+      wicket: { kind: "caught" },
+    });
+
+    // Simulate a no-LLM / deterministic AskService (plus test LLM ignoring explicit innings bug).
+    const liveStyleAsk = new AskService({
+      simulator,
+      customClassify: vi.fn(async () => ({ intent: "best_bowler", player: null, innings: 2 })),
+      rateLimitMax: 50,
+      rateLimitWindowMs: 60_000,
+      logger: { warn: vi.fn(), error: vi.fn() },
+    });
+    const liveStyleApp = createApp({
+      jwtSecret: TEST_JWT_SECRET,
+      simulator,
+      askService: liveStyleAsk,
+    });
+
+    // First verify specifically the user's bug even when LLM wrongly returned innings: 2 & single intent:
+    const bugFixRes = await request(liveStyleApp)
+      .post("/api/matches/demo/ask")
+      .send({ question: "best bowling and batting figures of first inning's" });
+    expect(bugFixRes.status).toBe(200);
+    expect(bugFixRes.body.answer).toContain("Match #1, Innings 1 (Mumbai ke Maharathi)");
+    expect(bugFixRes.body.answer).toContain("Aarav Kulkarni (17 off");
+    expect(bugFixRes.body.answer).toMatch(/best bowler|tied best bowlers/i);
+
+    // Now test 20 varied fan questions through the deterministic engine (no LLM mock bias):
+    const fanAsk = new AskService({
+      simulator,
+      env: {},
+      rateLimitMax: 50,
+      rateLimitWindowMs: 60_000,
+      logger: { warn: vi.fn(), error: vi.fn() },
+    });
+    const fanApp = createApp({
+      jwtSecret: TEST_JWT_SECRET,
+      simulator,
+      askService: fanAsk,
+    });
+
+    const cases = [
+      ["What is the current score?", /Match #1, Innings 2.*8\/1.*0\.3 overs.*Chasing 19/i],
+      ["What was the 1st innings score?", /Match #1, Innings 1 \(Mumbai ke Maharathi\): 18\/10/i],
+      ["What happened in the first inning's?", /Match #1, Innings 1 \(Mumbai ke Maharathi\): 18\/10/i],
+      ["Who is the top scorer?", /Match #1, Innings 2.*Ishaan Verma \(8 off 3 balls\)/i],
+      ["Who was the top scorer in first inning's?", /Match #1, Innings 1.*Aarav Kulkarni \(17 off/i],
+      ["Who is the best bowler?", /Match #1, Innings 2.*1\/8 in 0\.3 overs/i],
+      ["Who was the best bowler in the 1st innings?", /Match #1, Innings 1.*best bowler/i],
+      ["Best batting and bowling figures in first inning's?", /Match #1, Innings 1.*Aarav Kulkarni \(17.*best bowler/i],
+      ["Best batting and bowling figures right now?", /Match #1, Innings 2.*Ishaan Verma \(8.*1\/8/i],
+      ["How many fours were hit in the 1st innings?", /Match #1, Innings 1.*2 fours hit so far/i],
+      ["How many sixes in the 1st innings?", /Match #1, Innings 1.*1 six hit so far/i],
+      ["How many sixes have been hit in the 2nd innings?", /Match #1, Innings 2.*1 six hit so far/i],
+      ["What is the target?", /Match #1, Innings 2.*target is 19.*11 runs needed off 117 balls/i],
+      ["What is the required run rate?", /Match #1, Innings 2.*required run rate is 0\.56/i],
+      ["How many runs needed to win?", /Match #1, Innings 2.*11 runs needed off 117 balls/i],
+      ["What happened in the last over?", /Match #1, Innings 2.*current over \(Over 1, in progress\).*8 runs and 1 wicket/i],
+      ["What is the win probability?", /Match #1, Innings 2.*win probability.*Mumbai ke Maharathi.*Bangalore Blasters/i],
+      ["what is the win probabilty of team mumbai", /Match #1, Innings 2.*Mumbai ke Maharathi \(MM\) has an estimated \d+% win probability/i],
+      ["How did Aarav Kulkarni play in the 1st innings?", /Match #1, Innings 1.*Aarav Kulkarni has batted for 17 runs/i],
+      ["Who will win this match?", /cannot make predictions/i],
+    ];
+
+    expect(cases).toHaveLength(20);
+    for (const [question, pattern] of cases) {
+      const res = await request(fanApp).post("/api/matches/demo/ask").send({ question });
+      expect(res.status).toBe(200);
+      expect(res.body.answer, `Failed on question: ${question}`).toMatch(pattern);
+    }
+  });
 });

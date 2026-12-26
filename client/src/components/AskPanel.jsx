@@ -1,44 +1,16 @@
 import { useRef, useState } from "react";
 
 const MAX_ASK_CHARS = 300;
-const PRIMARY_QUESTIONS = [
+const QUICK_QUESTIONS = [
   "Who is the top scorer?",
   "What is the best bowler's figures?",
   "What happened in the last over?",
 ];
 
-const EXTRA_FAN_QUESTIONS = [
-  "What is the current score?",
-  "What is the win probability?",
-  "What is Mumbai ke Maharathi's win probability?",
-  "What is Bangalore Blasters' win probability?",
-  "What is the target?",
-  "What is the required run rate?",
-  "How many sixes have been hit so far?",
-  "How many fours have been hit so far?",
-  "What happened in the 1st innings?",
-  "Who was the top scorer in the 1st innings?",
-  "Who was the best bowler in the 1st innings?",
-  "What are the best batting and bowling figures in the 1st innings?",
-  "What was the 1st innings score?",
-  "How many sixes were hit in the 1st innings?",
-  "How many fours were hit in the 1st innings?",
-  "What are the best batting and bowling figures right now?",
-  "How many runs are needed to win?",
-  "What is the score in the 2nd innings?",
-  "Who has taken the most wickets?",
-  "What happened in the current over?",
-];
-
 export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
   const [question, setQuestion] = useState("");
   const [lastAsked, setLastAsked] = useState("");
-  const [showAllQuestions, setShowAllQuestions] = useState(false);
   const submitLockRef = useRef(false);
-
-  const displayedQuestions = showAllQuestions
-    ? [...PRIMARY_QUESTIONS, ...EXTRA_FAN_QUESTIONS]
-    : PRIMARY_QUESTIONS;
 
   async function submitQuestion(text) {
     const trimmed = text.trim();
@@ -108,7 +80,7 @@ export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
       )}
 
       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {displayedQuestions.map((q) => (
+        {QUICK_QUESTIONS.map((q) => (
           <button
             key={q}
             type="button"
@@ -117,21 +89,11 @@ export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
               setQuestion(q);
               submitQuestion(q);
             }}
-            className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-blue-700 transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-55"
+            className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 transition hover:border-blue-300 hover:bg-blue-50 disabled:opacity-55"
           >
             {q}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={() => setShowAllQuestions((v) => !v)}
-          aria-expanded={showAllQuestions}
-          className="rounded-full border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11px] font-semibold text-blue-800 transition hover:bg-blue-100"
-        >
-          {showAllQuestions
-            ? "Show fewer questions ▴"
-            : `More fan questions (+${EXTRA_FAN_QUESTIONS.length}) ▾`}
-        </button>
       </div>
 
       {error && (

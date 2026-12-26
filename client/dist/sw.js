@@ -1,6 +1,6 @@
-const CACHE_VERSION = "98d7f289584a";
+const CACHE_VERSION = "ae52bebf65f5";
 const CACHE_NAME = `krikbuzz-shell-${CACHE_VERSION}`;
-const PRECACHE_URLS = ["/","/assets/index-C8BD4DcI.js","/assets/index-CnmiR08L.css","/favicon.svg","/icons/icon-192.png","/icons/icon-512.png","/index.html","/manifest.webmanifest"];
+const PRECACHE_URLS = ["/","/assets/index-CLm2Xkxx.css","/assets/index-DpRwRwPM.js","/favicon.svg","/icons/icon-192.png","/icons/icon-512.png","/index.html","/manifest.webmanifest"];
 
 function shouldIgnoreRequest(request, url) {
   if (request.method !== "GET") {

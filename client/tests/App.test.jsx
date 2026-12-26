@@ -357,13 +357,19 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(scoreboard).toHaveTextContent("Vikram Shetty");
     expect(within(feed).getAllByRole("listitem")).toHaveLength(5);
 
-    // Switch to Scorecard tab and confirm it reflects Innings 2 balls only.
+    // Switch to Scorecard tab and confirm it shows BOTH innings by default, and can filter to 2nd Innings only.
     act(() => {
       screen.getByRole("tab", { name: "Scorecard" }).click();
     });
     const scorecardPanel = screen.getByLabelText("Innings scorecard");
     expect(scorecardPanel).toHaveTextContent("Ishaan Verma");
     expect(scorecardPanel).toHaveTextContent("Vikram Shetty");
+    expect(scorecardPanel).toHaveTextContent("Adwait Sharma");
+
+    act(() => {
+      screen.getByRole("button", { name: "2nd Innings" }).click();
+    });
+    expect(scorecardPanel).toHaveTextContent("Ishaan Verma");
     expect(scorecardPanel).not.toHaveTextContent("Adwait Sharma");
 
     // If no ball arrives for > 8s, "LIVE" must clear and reconnect automatically.
@@ -779,6 +785,9 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       window.dispatchEvent(new Event("online"));
       await Promise.resolve();
       await Promise.resolve();
+    });
+    act(() => {
+      screen.getByRole("button", { name: "View prediction leaderboard" }).click();
     });
     expect(screen.getByText("Virat Fan")).toBeInTheDocument();
 
