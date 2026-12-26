@@ -12,17 +12,41 @@ export function useMatchSocket({
   onLeaderboard,
   onChat,
   onCommentary,
+  onReconnect,
   staleTimeoutMs = LIVE_STALE_TIMEOUT_MS,
 }) {
-  const [status, setStatus] = useState("connecting");
+  const [status, setStatus] = useState(() =>
+    typeof navigator !== "undefined" && navigator.onLine === false
+      ? "offline"
+      : "connecting"
+  );
   const onBallRef = useRef(onBall);
   const onLeaderboardRef = useRef(onLeaderboard);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
+  const onReconnectRef = useRef(onReconnect);
   onBallRef.current = onBall;
   onLeaderboardRef.current = onLeaderboard;
   onChatRef.current = onChat;
   onCommentaryRef.current = onCommentary;
+  onReconnectRef.current = onReconnect;
+
+  useEffect(() => {
+    const handleOnlineGlobal = () => {
+      if (!enabled) {
+        onReconnectRef.current?.();
+      }
+    };
+    const handleOfflineGlobal = () => {
+      setStatus("offline");
+    };
+    window.addEventListener("online", handleOnlineGlobal);
+    window.addEventListener("offline", handleOfflineGlobal);
+    return () => {
+      window.removeEventListener("online", handleOnlineGlobal);
+      window.removeEventListener("offline", handleOfflineGlobal);
+    };
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled || !matchId) {
@@ -44,8 +68,23 @@ export function useMatchSocket({
       }
     }
 
+    function clearRetryTimer() {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    }
+
+    function isOffline() {
+      return typeof navigator !== "undefined" && navigator.onLine === false;
+    }
+
     function scheduleReconnect() {
       if (cancelled || retryTimer) {
+        return;
+      }
+      if (isOffline()) {
+        setStatus("offline");
         return;
       }
       setStatus("reconnecting");
@@ -62,6 +101,15 @@ export function useMatchSocket({
       clearWatchdog();
       watchdogTimer = setInterval(() => {
         if (cancelled || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        if (isOffline()) {
+          setStatus("offline");
+          try {
+            ws.close(4001, "Browser offline");
+          } catch {
+            // ignore
+          }
           return;
         }
         const now = Date.now();
@@ -81,6 +129,10 @@ export function useMatchSocket({
       if (cancelled) {
         return;
       }
+      if (isOffline()) {
+        setStatus("offline");
+        return;
+      }
       setStatus(isReconnect ? "reconnecting" : "connecting");
 
       const since = lastSeqRef.current ?? 0;
@@ -95,9 +147,11 @@ export function useMatchSocket({
         attempt = 0;
         openedAtMs = Date.now();
         lastBallAtMs = 0;
-        // Not "live" yet until a ball actually arrives.
         setStatus("connected");
         startWatchdog();
+        if (isReconnect) {
+          onReconnectRef.current?.();
+        }
       };
 
       socket.onmessage = (event) => {
@@ -130,7 +184,7 @@ export function useMatchSocket({
           return;
         }
         clearWatchdog();
-        setStatus("reconnecting");
+        setStatus(isOffline() ? "offline" : "reconnecting");
       };
 
       socket.onclose = () => {
@@ -142,15 +196,42 @@ export function useMatchSocket({
       };
     }
 
+    function handleOnline() {
+      if (cancelled) return;
+      clearRetryTimer();
+      attempt = 0;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        connect(true);
+      } else {
+        onReconnectRef.current?.();
+      }
+    }
+
+    function handleOffline() {
+      if (cancelled) return;
+      clearRetryTimer();
+      clearWatchdog();
+      setStatus("offline");
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        try {
+          ws.close(4001, "Browser offline");
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
     connect(false);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
       clearWatchdog();
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
-      }
+      clearRetryTimer();
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.close(1000, "Component unmounted");
       }

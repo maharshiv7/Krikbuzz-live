@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const MAX_ASK_CHARS = 300;
 const QUICK_QUESTIONS = [
@@ -9,13 +9,21 @@ const QUICK_QUESTIONS = [
 
 export function AskPanel({ asking, answer, error, onAsk }) {
   const [question, setQuestion] = useState("");
+  const [lastAsked, setLastAsked] = useState("");
+  const submitLockRef = useRef(false);
 
   async function submitQuestion(text) {
     const trimmed = text.trim();
-    if (!trimmed || asking) {
+    if (!trimmed || asking || submitLockRef.current) {
       return;
     }
-    await onAsk(trimmed);
+    submitLockRef.current = true;
+    setLastAsked(trimmed);
+    try {
+      await onAsk(trimmed);
+    } finally {
+      submitLockRef.current = false;
+    }
   }
 
   async function handleSubmit(event) {
@@ -25,6 +33,7 @@ export function AskPanel({ asking, answer, error, onAsk }) {
 
   return (
     <section
+      id="ask-panel"
       aria-label="Ask the match"
       className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
     >
@@ -48,10 +57,11 @@ export function AskPanel({ asking, answer, error, onAsk }) {
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
             maxLength={MAX_ASK_CHARS}
             placeholder="Who is the top scorer?"
             disabled={asking}
-            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-500 disabled:bg-slate-50"
           />
           <button
             type="submit"
@@ -81,15 +91,25 @@ export function AskPanel({ asking, answer, error, onAsk }) {
       </div>
 
       {error && (
-        <p role="alert" className="mt-2.5 text-xs font-medium text-rose-600">
-          {error}
-        </p>
+        <div role="alert" className="mt-2.5 flex items-center justify-between gap-2 text-xs font-medium text-rose-700">
+          <span className="break-words [overflow-wrap:anywhere]">{error}</span>
+          {lastAsked && (
+            <button
+              type="button"
+              disabled={asking}
+              onClick={() => submitQuestion(lastAsked)}
+              className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
 
       {answer && !error && (
         <div
           aria-live="polite"
-          className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-xs leading-relaxed text-slate-800"
+          className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-xs leading-relaxed text-slate-800 break-words [overflow-wrap:anywhere]"
         >
           {answer}
         </div>

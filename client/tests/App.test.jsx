@@ -670,4 +670,173 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       screen.getByText("Match #1, Innings 1: top scorer is Aarav Kulkarni (10 off 6 balls).")
     ).toBeInTheDocument();
   });
+
+  it("isolates section failures with Retry buttons, explains slow server wake-up, and recovers from offline state", async () => {
+    vi.useFakeTimers();
+    let resolveMatches;
+    let lbFail = true;
+    let chatFail = true;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url) => {
+        if (url.includes("/api/matches/demo/balls")) {
+          return Promise.resolve({ ok: true, json: async () => ({ balls: makeInitialBalls() }) });
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          if (lbFail) {
+            return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: "Leaderboard down" }) });
+          }
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              leaderboard: [{ rank: 1, userId: "u1", name: "Virat Fan", points: 10, scoredCount: 1, exactHits: 1 }],
+            }),
+          });
+        }
+        if (url.includes("/api/matches/demo/chat")) {
+          if (chatFail) {
+            return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: "Chat down" }) });
+          }
+          return Promise.resolve({ ok: true, json: async () => ({ messages: [] }) });
+        }
+        if (url.includes("/api/matches")) {
+          return new Promise((resolve) => {
+            resolveMatches = resolve;
+          });
+        }
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: "Not found" }) });
+      })
+    );
+
+    render(<App />);
+
+    // Slow wake-up banner appears after 3.5s while initial matches request is pending.
+    await act(async () => {
+      vi.advanceTimersByTime(3600);
+    });
+    expect(screen.getByText(/Waking up the live server/i)).toBeInTheDocument();
+
+    // Finish initial matches fetch cleanly; Scoreboard renders even though Leaderboard & Chat failed.
+    await act(async () => {
+      resolveMatches({ ok: true, json: async () => ({ matches: [makeInitialMatch()] }) });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText("Live scoreboard")).toBeInTheDocument();
+    expect(screen.getByText("Chat down")).toBeInTheDocument();
+
+    // Retry Chat independently.
+    chatFail = false;
+    const chatPanel = screen.getByLabelText("Fan chat");
+    await act(async () => {
+      fireEvent.click(within(chatPanel).getByRole("button", { name: "Retry" }));
+      await Promise.resolve();
+    });
+    expect(within(chatPanel).queryByText("Chat down")).toBeNull();
+
+    // Offline event shows OFFLINE immediately; online event recovers Leaderboard without refresh.
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(screen.getByLabelText("Connection status")).toHaveTextContent("OFFLINE");
+
+    lbFail = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /Leaderboard/i }));
+    expect(screen.getByText("Virat Fan")).toBeInTheDocument();
+
+    vi.useRealTimers();
+  });
+
+  it("manages dialog focus, roving tablist keyboard focus, polite wicket/boundary announcements, and passes structural a11y", async () => {
+    vi.useFakeTimers();
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+    });
+
+    // Roving tablist keyboard navigation moves focus cleanly.
+    const commTab = screen.getByRole("tab", { name: "Commentary" });
+    const scoreTab = screen.getByRole("tab", { name: "Scorecard" });
+    commTab.focus();
+    fireEvent.keyDown(commTab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(scoreTab);
+    expect(scoreTab).toHaveAttribute("aria-selected", "true");
+    expect(scoreTab).toHaveAttribute("tabindex", "0");
+    expect(commTab).toHaveAttribute("tabindex", "-1");
+
+    // Polite announcer speaks boundaries/wickets without announcing single runs.
+    const announcer = document.querySelector('[aria-live="polite"][aria-atomic="true"].sr-only');
+    expect(announcer.textContent).toBe("");
+
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 11,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 1,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+      });
+    });
+    expect(announcer.textContent).toBe("");
+
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 12,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 2,
+        isLegal: true,
+        striker: "Rohan Deshmukh",
+        nonStriker: "Aarav Kulkarni",
+        bowler: "Samarth Hegde",
+        batterRuns: 0,
+        extras: 0,
+        extraType: null,
+        wicket: { kind: "bowled", playerOut: "Rohan Deshmukh" },
+      });
+    });
+    expect(announcer.textContent).toMatch(/Wicket! Rohan Deshmukh/i);
+
+    // Dialog focus moves inside modal on open and returns to Log in button on Escape.
+    const loginTrigger = screen.getAllByRole("button", { name: "Log in" })[0];
+    loginTrigger.focus();
+    fireEvent.click(loginTrigger);
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(loginTrigger);
+
+    vi.useRealTimers();
+  });
 });

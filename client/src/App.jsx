@@ -34,6 +34,7 @@ import { useMatchSocket } from "./lib/useMatchSocket.js";
 
 const MATCH_ID = "demo";
 const TABS = ["commentary", "scorecard", "leaderboard"];
+const SLOW_WAKEUP_DELAY_MS = 3500;
 
 function BrandMark() {
   return (
@@ -48,6 +49,20 @@ function BrandMark() {
       <path d="M9.5 10h13" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
+}
+
+function buildMilestoneAnnouncement(ball) {
+  if (!ball) return "";
+  if (ball.wicket) {
+    return `Wicket! ${ball.wicket.playerOut} is out (${ball.wicket.kind}) off ${ball.bowler}.`;
+  }
+  if (ball.batterRuns === 6) {
+    return `Six! ${ball.striker} hits ${ball.bowler} for 6 runs.`;
+  }
+  if (ball.batterRuns === 4) {
+    return `Four! ${ball.striker} hits ${ball.bowler} for 4 runs.`;
+  }
+  return "";
 }
 
 export default function App() {
@@ -67,14 +82,26 @@ export default function App() {
     inningsBalls: [],
   });
   const { match, balls, inningsBalls } = matchState;
+
+  const [loading, setLoading] = useState(true);
+  const [slowWakeup, setSlowWakeup] = useState(false);
+  const [loadError, setLoadError] = useState("");
+
+  const [ballsLoading, setBallsLoading] = useState(false);
+  const [ballsError, setBallsError] = useState("");
+
   const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState("");
+
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatFetchError, setChatFetchError] = useState("");
   const [chatError, setChatError] = useState("");
+
   const [askAnswer, setAskAnswer] = useState("");
   const [askingMatch, setAskingMatch] = useState(false);
   const [askError, setAskError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState("commentary");
   const [predictionsByKey, setPredictionsByKey] = useState(() =>
@@ -85,8 +112,21 @@ export default function App() {
 
   const [simulating, setSimulating] = useState(false);
   const [simulateError, setSimulateError] = useState("");
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   const lastSeqRef = useRef(0);
+  const tabRefs = useRef({});
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowWakeup(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setSlowWakeup(true);
+    }, SLOW_WAKEUP_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const handleSessionExpired = useCallback(() => {
     clearSession();
@@ -97,34 +137,106 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
+  const loadBallsOnly = useCallback(async () => {
+    setBallsLoading(true);
+    setBallsError("");
+    try {
+      const ballsData = await fetchBalls(MATCH_ID, 0);
+      const orderedBalls = [...(ballsData.balls || [])].sort((a, b) => b.seq - a.seq);
+      if ((orderedBalls[0]?.seq ?? 0) > (lastSeqRef.current ?? 0)) {
+        lastSeqRef.current = orderedBalls[0].seq;
+      }
+      dispatchMatch({ type: "MERGE_BALLS", balls: orderedBalls });
+    } catch (err) {
+      setBallsError(err.message || "Could not load ball commentary");
+    } finally {
+      setBallsLoading(false);
+    }
+  }, []);
+
+  const loadLeaderboardOnly = useCallback(async () => {
+    setLeaderboardLoading(true);
+    setLeaderboardError("");
+    try {
+      const lbData = await fetchLeaderboard(MATCH_ID);
+      setLeaderboard(lbData.leaderboard || []);
+    } catch (err) {
+      setLeaderboardError(err.message || "Could not load leaderboard");
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
+  const loadChatOnly = useCallback(async () => {
+    setChatLoading(true);
+    setChatFetchError("");
+    try {
+      const chatData = await fetchChatMessages(MATCH_ID);
+      setChatMessages((chatData.messages || []).slice(-100));
+    } catch (err) {
+      setChatFetchError(err.message || "Could not load fan chat");
+    } finally {
+      setChatLoading(false);
+    }
+  }, []);
+
   const loadInitialData = useCallback(async () => {
     setLoading(true);
     setLoadError("");
+    setBallsError("");
+    setLeaderboardError("");
+    setChatFetchError("");
+    setBallsLoading(true);
+    setLeaderboardLoading(true);
+    setChatLoading(true);
+
     try {
-      const [matchesData, ballsData, lbData, chatData] = await Promise.all([
-        fetchMatches(),
-        fetchBalls(MATCH_ID, 0),
-        fetchLeaderboard(MATCH_ID),
-        fetchChatMessages(MATCH_ID).catch(() => ({ messages: [] })),
+      const matchesPromise = fetchMatches();
+      const ballsPromise = fetchBalls(MATCH_ID, 0).catch((err) => ({ __err: err }));
+      const lbPromise = fetchLeaderboard(MATCH_ID).catch((err) => ({ __err: err }));
+      const chatPromise = fetchChatMessages(MATCH_ID).catch((err) => ({ __err: err }));
+
+      const [matchesData, ballsRes, lbRes, chatRes] = await Promise.all([
+        matchesPromise,
+        ballsPromise,
+        lbPromise,
+        chatPromise,
       ]);
 
       const demoMatch =
         matchesData.matches?.find((m) => m.id === MATCH_ID) ||
         matchesData.matches?.[0] ||
         null;
-      const orderedBalls = [...(ballsData.balls || [])].sort((a, b) => b.seq - a.seq);
+
+      const rawBalls = ballsRes?.__err ? [] : ballsRes.balls || [];
+      const orderedBalls = [...rawBalls].sort((a, b) => b.seq - a.seq);
+
+      if (ballsRes?.__err) {
+        setBallsError(ballsRes.__err.message || "Could not load ball commentary");
+      }
+      if (lbRes?.__err) {
+        setLeaderboardError(lbRes.__err.message || "Could not load leaderboard");
+      } else {
+        setLeaderboard(lbRes.leaderboard || []);
+      }
+      if (chatRes?.__err) {
+        setChatFetchError(chatRes.__err.message || "Could not load fan chat");
+      } else {
+        setChatMessages((chatRes.messages || []).slice(-100));
+      }
 
       lastSeqRef.current = Math.max(
         demoMatch?.lastSeq ?? 0,
         orderedBalls[0]?.seq ?? 0
       );
       dispatchMatch({ type: "INIT_MATCH", match: demoMatch, balls: orderedBalls });
-      setLeaderboard(lbData.leaderboard || []);
-      setChatMessages((chatData.messages || []).slice(-100));
     } catch (err) {
       setLoadError(err.message || "Could not load live match data");
     } finally {
       setLoading(false);
+      setBallsLoading(false);
+      setLeaderboardLoading(false);
+      setChatLoading(false);
     }
   }, []);
 
@@ -135,6 +247,10 @@ export default function App() {
   const handleBall = useCallback((ball) => {
     if (typeof ball?.seq === "number" && ball.seq > (lastSeqRef.current ?? 0)) {
       lastSeqRef.current = ball.seq;
+    }
+    const announcement = buildMilestoneAnnouncement(ball);
+    if (announcement) {
+      setLiveAnnouncement(announcement);
     }
     dispatchMatch({ type: "APPLY_BALL", ball });
   }, []);
@@ -165,6 +281,7 @@ export default function App() {
     if (!chatMsg?.id) {
       return;
     }
+    setChatFetchError("");
     setChatMessages((prev) => {
       if (prev.some((existing) => existing.id === chatMsg.id)) {
         return prev;
@@ -188,16 +305,40 @@ export default function App() {
     dispatchMatch({ type: "APPLY_COMMENTARY", payload: commentaryMsg });
   }, []);
 
+  const handleReconnect = useCallback(() => {
+    if (loadError) {
+      loadInitialData();
+      return;
+    }
+    loadLeaderboardOnly();
+    if (ballsError) {
+      loadBallsOnly();
+    }
+    if (chatFetchError) {
+      loadChatOnly();
+    }
+  }, [
+    loadError,
+    ballsError,
+    chatFetchError,
+    loadInitialData,
+    loadLeaderboardOnly,
+    loadBallsOnly,
+    loadChatOnly,
+  ]);
+
   const wsStatus = useMatchSocket({
     matchId: MATCH_ID,
     enabled: !loading && !loadError && Boolean(match),
     lastSeqRef,
     onBall: handleBall,
     onLeaderboard: useCallback((nextLeaderboard) => {
+      setLeaderboardError("");
       setLeaderboard(nextLeaderboard);
     }, []),
     onChat: handleChatMessage,
     onCommentary: handleCommentary,
+    onReconnect: handleReconnect,
   });
 
   const openTarget = useMemo(() => getOpenTarget(match), [match]);
@@ -213,6 +354,9 @@ export default function App() {
     setPredictionsByKey(loadUserPredictions(result.user.id));
     setSessionNotice("");
     setPredictionError("");
+    setChatError("");
+    setSimulateError("");
+    setAskError("");
   }
 
   function handleLogout() {
@@ -221,7 +365,9 @@ export default function App() {
     setUser(null);
     setPredictionsByKey({});
     setPredictionError("");
+    setChatError("");
     setSimulateError("");
+    setAskError("");
   }
 
   async function handlePredict(target, bucket) {
@@ -343,26 +489,49 @@ export default function App() {
 
   function handleTabKeyDown(event) {
     const currentIdx = TABS.indexOf(activeTab);
+    let nextIdx = null;
     if (event.key === "ArrowRight") {
-      event.preventDefault();
-      setActiveTab(TABS[(currentIdx + 1) % TABS.length]);
+      nextIdx = (currentIdx + 1) % TABS.length;
     } else if (event.key === "ArrowLeft") {
+      nextIdx = (currentIdx - 1 + TABS.length) % TABS.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = TABS.length - 1;
+    }
+
+    if (nextIdx !== null) {
       event.preventDefault();
-      setActiveTab(TABS[(currentIdx - 1 + TABS.length) % TABS.length]);
+      const nextId = TABS[nextIdx];
+      setActiveTab(nextId);
+      tabRefs.current[nextId]?.focus();
     }
   }
 
   const statusLabel =
-    wsStatus === "live"
-      ? "LIVE"
-      : wsStatus === "connected"
-        ? "WAITING"
-        : wsStatus === "reconnecting"
-          ? "RECONNECTING"
-          : "CONNECTING";
+    wsStatus === "offline"
+      ? "OFFLINE"
+      : wsStatus === "live"
+        ? "LIVE"
+        : wsStatus === "connected"
+          ? "WAITING"
+          : wsStatus === "reconnecting"
+            ? "RECONNECTING"
+            : "CONNECTING";
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-slate-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[#a3e635] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#0b1630]"
+      >
+        Skip to match content
+      </a>
+
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveAnnouncement}
+      </div>
+
       <header className="sticky top-0 z-30 bg-[#0b1630] text-white shadow-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
@@ -375,12 +544,18 @@ export default function App() {
                 className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider ${
                   wsStatus === "live"
                     ? "bg-[#a3e635] text-[#0b1630]"
-                    : wsStatus === "reconnecting"
-                      ? "bg-amber-400 text-[#0b1630]"
-                      : "bg-slate-700 text-slate-200"
+                    : wsStatus === "offline"
+                      ? "bg-rose-200 text-rose-950"
+                      : wsStatus === "reconnecting"
+                        ? "bg-amber-300 text-[#0b1630]"
+                        : "bg-slate-700 text-slate-100"
                 }`}
               >
-                {wsStatus === "live" ? "LIVE" : "MATCH"}
+                {wsStatus === "live"
+                  ? "LIVE"
+                  : wsStatus === "offline"
+                    ? "OFFLINE"
+                    : "MATCH"}
               </span>
             </div>
           </div>
@@ -396,10 +571,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-600 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-500 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
                 >
                   <span className="max-w-[95px] truncate">{user.name}</span>
-                  <span className="text-slate-400">•</span>
+                  <span aria-hidden="true" className="text-slate-300">
+                    •
+                  </span>
                   <span>Sign out</span>
                 </button>
               </>
@@ -411,7 +588,7 @@ export default function App() {
                     setAuthMode("login");
                     setAuthModalOpen(true);
                   }}
-                  className="rounded-full border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-white/10"
+                  className="rounded-full border border-slate-500 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-white/10"
                 >
                   Log in
                 </button>
@@ -431,21 +608,31 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 py-5 pb-12 sm:px-6">
+      <main id="main-content" className="mx-auto max-w-6xl px-3 py-5 pb-12 sm:px-6">
         {sessionNotice && (
           <div
             role="alert"
-            className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+            className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950"
           >
             <span>{sessionNotice}</span>
             <button
               type="button"
               onClick={() => setSessionNotice("")}
               aria-label="Dismiss notice"
-              className="text-amber-700 hover:text-amber-950"
+              className="rounded px-1.5 py-0.5 text-amber-900 hover:bg-amber-100"
             >
               ✕
             </button>
+          </div>
+        )}
+
+        {wsStatus === "offline" && !loading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900"
+          >
+            You are offline. Waiting for internet connection to resume live updates…
           </div>
         )}
 
@@ -453,7 +640,7 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900"
+            className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950"
           >
             Connection lost. Reconnecting from ball #{lastSeqRef.current}…
           </div>
@@ -461,15 +648,26 @@ export default function App() {
 
         {loading ? (
           <div
-            className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]"
+            className="space-y-4"
             aria-busy="true"
             aria-label="Loading match"
           >
-            <div className="space-y-4">
-              <div className="h-56 animate-pulse rounded-2xl bg-slate-200" />
-              <div className="h-72 animate-pulse rounded-2xl bg-white" />
+            {slowWakeup && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900"
+              >
+                Waking up the live server — free hosting can take 20–40 seconds on the first visit.
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
+              <div className="space-y-4">
+                <div className="h-56 animate-pulse rounded-2xl bg-slate-200" />
+                <div className="h-72 animate-pulse rounded-2xl bg-white" />
+              </div>
+              <div className="h-48 animate-pulse rounded-2xl bg-white" />
             </div>
-            <div className="h-48 animate-pulse rounded-2xl bg-white" />
           </div>
         ) : loadError ? (
           <div
@@ -477,6 +675,26 @@ export default function App() {
             className="rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm"
           >
             <p className="text-sm font-semibold text-rose-700">{loadError}</p>
+            <p className="mt-1 text-xs text-slate-600">
+              If this is your first load, the server may still be waking up.
+            </p>
+            <button
+              type="button"
+              onClick={loadInitialData}
+              className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              Retry
+            </button>
+          </div>
+        ) : !match ? (
+          <div
+            role="status"
+            className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm"
+          >
+            <h1 className="text-lg font-bold text-slate-900">No live match available</h1>
+            <p className="mt-1 text-xs text-slate-600">
+              Waiting for a match to start. Try checking again.
+            </p>
             <button
               type="button"
               onClick={loadInitialData}
@@ -487,33 +705,57 @@ export default function App() {
           </div>
         ) : (
           <>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
-                  {match?.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
+                  {match.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
                 </h1>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {match?.format || "T20"} • Match #{match?.matchNumber} • Simulated live
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {match.format || "T20"} • Match #{match.matchNumber} • Simulated live
                 </p>
               </div>
 
               <p
                 aria-live="polite"
                 aria-label="Connection status"
-                className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-600 uppercase"
+                className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-700 uppercase"
               >
                 <span
+                  aria-hidden="true"
                   className={`inline-block h-2 w-2 rounded-full ${
                     wsStatus === "live"
-                      ? "bg-emerald-500"
-                      : wsStatus === "reconnecting"
-                        ? "bg-amber-500 animate-pulse"
-                        : "bg-slate-400"
+                      ? "bg-emerald-600"
+                      : wsStatus === "offline"
+                        ? "bg-rose-600"
+                        : wsStatus === "reconnecting"
+                          ? "bg-amber-500 animate-pulse"
+                          : "bg-slate-500"
                   }`}
                 />
                 {statusLabel}
               </p>
             </div>
+
+            <nav
+              aria-label="Quick section links"
+              className="mb-4 flex flex-wrap gap-1.5 lg:hidden"
+            >
+              {[
+                { href: "#scoreboard", label: "Scoreboard" },
+                { href: "#match-details", label: "Commentary" },
+                { href: "#predict-panel", label: "Predict" },
+                { href: "#ask-panel", label: "Ask" },
+                { href: "#chat-panel", label: "Chat" },
+              ].map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </nav>
 
             <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
               <div className="min-w-0 space-y-5 lg:col-start-1">
@@ -528,9 +770,12 @@ export default function App() {
                 />
 
                 <section
+                  id="match-details"
                   aria-label="Match details"
                   className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm"
                 >
+                  <h2 className="sr-only">Match details</h2>
+
                   <div
                     role="tablist"
                     aria-label="Match views"
@@ -549,16 +794,20 @@ export default function App() {
                       return (
                         <button
                           key={tab.id}
+                          ref={(el) => {
+                            tabRefs.current[tab.id] = el;
+                          }}
                           id={`tab-${tab.id}`}
                           role="tab"
                           type="button"
+                          tabIndex={selected ? 0 : -1}
                           aria-selected={selected}
                           aria-controls={`panel-${tab.id}`}
                           onClick={() => setActiveTab(tab.id)}
                           className={`-mb-px border-b-2 px-3 py-3 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                             selected
                               ? "border-blue-600 text-blue-700"
-                              : "border-transparent text-slate-500 hover:text-slate-900"
+                              : "border-transparent text-slate-600 hover:text-slate-900"
                           }`}
                         >
                           {tab.label}
@@ -573,7 +822,12 @@ export default function App() {
                       role="tabpanel"
                       aria-labelledby="tab-commentary"
                     >
-                      <BallFeed balls={balls} />
+                      <BallFeed
+                        balls={balls}
+                        loading={ballsLoading}
+                        error={ballsError}
+                        onRetry={loadBallsOnly}
+                      />
                     </div>
                   )}
 
@@ -583,7 +837,13 @@ export default function App() {
                       role="tabpanel"
                       aria-labelledby="tab-scorecard"
                     >
-                      <ScorecardPanel match={match} scorecardData={scorecardData} />
+                      <ScorecardPanel
+                        match={match}
+                        scorecardData={scorecardData}
+                        loading={ballsLoading}
+                        error={ballsError}
+                        onRetry={loadBallsOnly}
+                      />
                     </div>
                   )}
 
@@ -596,6 +856,9 @@ export default function App() {
                       <LeaderboardPanel
                         leaderboard={leaderboard}
                         currentUserId={user?.id}
+                        loading={leaderboardLoading}
+                        error={leaderboardError}
+                        onRetry={loadLeaderboardOnly}
                       />
                     </div>
                   )}
@@ -628,6 +891,9 @@ export default function App() {
                   messages={chatMessages}
                   user={user}
                   currentUserId={user?.id}
+                  loading={chatLoading}
+                  fetchError={chatFetchError}
+                  onRetry={loadChatOnly}
                   error={chatError}
                   onSend={handleSendChat}
                   onOpenAuth={() => {

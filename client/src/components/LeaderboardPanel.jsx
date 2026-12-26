@@ -1,7 +1,38 @@
-export function LeaderboardPanel({ leaderboard, currentUserId }) {
+export function LeaderboardPanel({
+  leaderboard,
+  currentUserId,
+  loading = false,
+  error = "",
+  onRetry = null,
+}) {
+  if (loading && (!leaderboard || leaderboard.length === 0)) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-600" aria-busy="true">
+        Loading leaderboard…
+      </div>
+    );
+  }
+
+  if (error && (!leaderboard || leaderboard.length === 0)) {
+    return (
+      <div role="alert" className="p-6 text-center">
+        <p className="text-sm font-medium text-rose-700">{error}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (!leaderboard || leaderboard.length === 0) {
     return (
-      <div className="p-6 text-center text-sm text-slate-500">
+      <div className="p-6 text-center text-sm text-slate-600">
         No scored predictions yet. Predict the next over to get on the board!
       </div>
     );
@@ -14,7 +45,7 @@ export function LeaderboardPanel({ leaderboard, currentUserId }) {
         return (
           <li
             key={entry.userId}
-            className={`flex items-center justify-between px-4 py-3 sm:px-5 ${
+            className={`flex items-center justify-between gap-2 px-4 py-3 sm:px-5 ${
               isCurrentUser ? "bg-blue-50/70" : ""
             }`}
           >
@@ -27,9 +58,10 @@ export function LeaderboardPanel({ leaderboard, currentUserId }) {
                       ? "bg-blue-600 text-white"
                       : entry.rank === 3
                         ? "bg-slate-800 text-white"
-                        : "bg-slate-100 text-slate-700"
+                        : "bg-slate-100 text-slate-800"
                 }`}
               >
+                <span className="sr-only">Rank </span>
                 {entry.rank}
               </span>
               <div className="min-w-0">
@@ -41,7 +73,7 @@ export function LeaderboardPanel({ leaderboard, currentUserId }) {
                     </span>
                   )}
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600">
                   {entry.scoredCount} overs • {entry.exactHits} exact
                 </p>
               </div>

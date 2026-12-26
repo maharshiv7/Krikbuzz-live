@@ -1,5 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loginUser, signupUser } from "../lib/api.js";
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
 
 export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess }) {
   const [mode, setMode] = useState(initialMode);
@@ -9,21 +18,68 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  const dialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
+  const submitLockRef = useRef(false);
+
   useEffect(() => {
     setMode(initialMode);
     setError("");
   }, [initialMode, isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === "function") {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
+      return undefined;
+    }
+
+    previousFocusRef.current = document.activeElement;
+    const focusTimer = setTimeout(() => {
+      const targetId = mode === "signup" ? "auth-name" : "auth-email";
+      const inputEl = dialogRef.current?.querySelector(`#${targetId}`);
+      if (inputEl) {
+        inputEl.focus();
+      } else {
+        getFocusableElements(dialogRef.current)[0]?.focus();
+      }
+    }, 0);
+
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
+        return;
+      }
+
+      if (event.key === "Tab") {
+        const focusable = getFocusableElements(dialogRef.current);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current?.contains(document.activeElement)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (
+          document.activeElement === last ||
+          !dialogRef.current?.contains(document.activeElement)
+        ) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen, onClose, mode]);
 
   if (!isOpen) {
     return null;
@@ -31,6 +87,10 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (submitLockRef.current || submitting) {
+      return;
+    }
+    submitLockRef.current = true;
     setError("");
     setSubmitting(true);
 
@@ -45,6 +105,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
     } catch (err) {
       setError(err.message || "Authentication failed");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }
@@ -54,9 +115,17 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#071535]/60 p-4 backdrop-blur-xs sm:items-center"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#071535]/60 p-3 backdrop-blur-xs sm:p-4"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl"
+      >
         <div className="flex items-center justify-between">
           <h2 id="auth-modal-title" className="text-lg font-bold text-slate-900">
             {mode === "signup" ? "Create Fan Account" : "Sign In"}
@@ -65,7 +134,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded-lg px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="rounded-lg px-2.5 py-1 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"
           >
             ✕
           </button>
@@ -81,7 +150,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "login"
                 ? "bg-white text-slate-900 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                : "text-slate-700 hover:text-slate-900"
             }`}
           >
             Sign In
@@ -95,7 +164,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "signup"
                 ? "bg-white text-slate-900 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
+                : "text-slate-700 hover:text-slate-900"
             }`}
           >
             Sign Up
@@ -115,8 +184,9 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
                 autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
                 placeholder="Your name"
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
               />
             </div>
           )}
@@ -132,8 +202,9 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
               placeholder="fan@example.com"
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 
@@ -149,8 +220,9 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
               autoComplete={mode === "signup" ? "new-password" : "current-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
               placeholder="At least 8 characters"
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-500"
             />
           </div>
 

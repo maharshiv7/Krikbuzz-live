@@ -80,6 +80,54 @@ export function matchReducer(state, action) {
     };
   }
 
+  if (action.type === "MERGE_BALLS") {
+    const incoming = Array.isArray(action.balls) ? action.balls : [];
+    const bySeq = new Map();
+    for (const b of state.balls) {
+      bySeq.set(b.seq, b);
+    }
+    for (const b of incoming) {
+      const existing = bySeq.get(b.seq);
+      if (!existing || (!existing.commentary && b.commentary)) {
+        bySeq.set(b.seq, b);
+      }
+    }
+    const allSortedDesc = Array.from(bySeq.values()).sort((a, b) => b.seq - a.seq);
+    if (!state.match) {
+      return {
+        ...state,
+        balls: allSortedDesc.slice(0, MAX_FEED_BALLS),
+      };
+    }
+
+    const baseSeq = state.match.lastSeq ?? 0;
+    const baseBalls = allSortedDesc.filter((b) => b.seq <= baseSeq);
+    let nextMatch = state.match;
+    let nextBalls = baseBalls.slice(0, MAX_FEED_BALLS);
+    let nextInningsBalls = filterInningsBalls(
+      [...state.inningsBalls, ...baseBalls].filter(
+        (b, i, arr) => arr.findIndex((x) => x.seq === b.seq) === i
+      ),
+      state.match
+    );
+
+    const newerBalls = allSortedDesc
+      .filter((b) => b.seq > baseSeq)
+      .sort((a, b) => a.seq - b.seq);
+    for (const ball of newerBalls) {
+      const res = applyBallToMatch(nextMatch, nextBalls, ball, nextInningsBalls);
+      nextMatch = res.match;
+      nextBalls = res.balls;
+      nextInningsBalls = res.inningsBalls;
+    }
+
+    return {
+      match: nextMatch,
+      balls: nextBalls,
+      inningsBalls: nextInningsBalls,
+    };
+  }
+
   if (action.type === "APPLY_BALL") {
     const res = applyBallToMatch(
       state.match,

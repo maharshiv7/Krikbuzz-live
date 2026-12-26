@@ -2,29 +2,44 @@ import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchStat
 
 function getMiniBallPill(ball) {
   if (ball.wicket) {
-    return { text: "W", classes: "bg-rose-500 text-white" };
+    return {
+      text: "W",
+      srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: Wicket`,
+      classes: "bg-rose-500 text-white",
+    };
   }
   if (ball.extraType === "wide") {
     return {
       text: `${ball.extras > 1 ? ball.extras : ""}Wd`,
+      srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: Wide, ${ball.extras} runs`,
       classes: "bg-amber-300 text-slate-950",
     };
   }
   if (ball.extraType === "noball") {
     return {
       text: `${ball.batterRuns > 0 ? `${ball.batterRuns}+` : ""}Nb`,
+      srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: No ball, ${(ball.batterRuns || 0) + (ball.extras || 0)} runs`,
       classes: "bg-amber-300 text-slate-950",
     };
   }
   if (ball.batterRuns === 6) {
-    return { text: "6", classes: "bg-[#a3e635] text-[#0b1630]" };
+    return {
+      text: "6",
+      srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: Six, 6 runs`,
+      classes: "bg-[#a3e635] text-[#0b1630]",
+    };
   }
   if (ball.batterRuns === 4) {
-    return { text: "4", classes: "bg-sky-300 text-[#0b1630]" };
+    return {
+      text: "4",
+      srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: Four, 4 runs`,
+      classes: "bg-sky-300 text-[#0b1630]",
+    };
   }
   const total = (ball.batterRuns || 0) + (ball.extras || 0);
   return {
     text: String(total),
+    srLabel: `Ball ${ball.over - 1}.${ball.ballInOver}: ${total} ${total === 1 ? "run" : "runs"}`,
     classes: "bg-white/95 text-[#0b1630]",
   };
 }
@@ -133,6 +148,8 @@ export function ScoreboardCard({
 
   return (
     <section
+      id="scoreboard"
+      data-dark-surface="true"
       aria-label="Live scoreboard"
       className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#071535] via-[#0b2764] to-[#0e449b] p-4 text-white shadow-md sm:p-6"
     >
@@ -204,9 +221,10 @@ export function ScoreboardCard({
 
         <div className="mt-4 grid grid-cols-1 gap-2 rounded-xl bg-[#05102b]/65 p-3 text-xs ring-1 ring-white/10 sm:grid-cols-3">
           <div className="min-w-0">
-            <p className="text-[11px] text-blue-200">Striker *</p>
+            <p className="text-[11px] text-blue-100">Striker *</p>
             <p className="truncate font-semibold text-white">
               {match.striker}
+              <span className="sr-only"> (on strike)</span>
               {strikerStats && (
                 <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
                   {strikerStats.runs}({strikerStats.balls})
@@ -215,20 +233,21 @@ export function ScoreboardCard({
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] text-blue-200">Non-striker</p>
+            <p className="text-[11px] text-blue-100">Non-striker</p>
             <p className="truncate font-medium text-blue-50">
               {match.nonStriker}
               {nonStrikerStats && (
-                <span className="ml-1.5 font-normal text-blue-200 tabular-nums">
+                <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
                   {nonStrikerStats.runs}({nonStrikerStats.balls})
                 </span>
               )}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] text-blue-200">Bowler</p>
+            <p className="text-[11px] text-blue-100">Bowler</p>
             <p className="truncate font-semibold text-[#a3e635]">
               {match.bowler}
+              <span className="sr-only"> (current bowler)</span>
               {bowlerStats && (
                 <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
                   {bowlerStats.wickets}-{bowlerStats.runs} ({bowlerStats.overs})
@@ -244,17 +263,18 @@ export function ScoreboardCard({
               Over {currentOver.overNumber}
             </span>
             {currentOver.balls.length === 0 ? (
-              <span className="text-xs text-blue-200/80">Waiting for first ball…</span>
+              <span className="text-xs text-blue-100">Waiting for first ball…</span>
             ) : (
               currentOver.balls.map((b) => {
                 const pill = getMiniBallPill(b);
                 return (
                   <span
                     key={b.seq}
-                    title={`Ball ${b.over - 1}.${b.ballInOver}`}
+                    title={pill.srLabel}
                     className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${pill.classes}`}
                   >
-                    {pill.text}
+                    <span className="sr-only">{pill.srLabel}</span>
+                    <span aria-hidden="true">{pill.text}</span>
                   </span>
                 );
               })
@@ -267,7 +287,10 @@ export function ScoreboardCard({
         </div>
 
         {simulateError && (
-          <p role="alert" className="mt-2 text-xs text-rose-200">
+          <p
+            role="alert"
+            className="mt-2 rounded-lg border border-rose-300/40 bg-rose-950/90 px-3 py-1.5 text-xs font-medium text-rose-100"
+          >
             {simulateError}
           </p>
         )}
