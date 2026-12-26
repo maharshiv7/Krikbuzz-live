@@ -130,4 +130,38 @@ describe("chat moderation and validation", () => {
     expect(elapsed).toBeLessThan(600);
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
+
+  it("blocks word-list abuse without invoking LLM, surfaces LLM rejection reasons, and recovers on malformed LLM output", async () => {
+    const llmSpy = vi.fn().mockResolvedValue({ allowed: true });
+    const blocked = await moderateChatMessage("b.h.e.n.c.h.o.d", {
+      llmModerate: llmSpy,
+    });
+    expect(blocked).toEqual({
+      allowed: false,
+      source: "wordlist",
+      reason: expect.stringMatching(/prohibited/i),
+    });
+    expect(llmSpy).not.toHaveBeenCalled();
+
+    const rejectedByLlm = await moderateChatMessage("you ruin everything", {
+      llmModerate: async () => ({ allowed: false, reason: "Toxic personal insult" }),
+    });
+    expect(rejectedByLlm).toEqual({
+      allowed: false,
+      source: "llm",
+      reason: "Toxic personal insult",
+    });
+
+    const logger = { warn: vi.fn() };
+    const malformed = await moderateChatMessage("Lovely yorker!", {
+      llmModerate: async () => ({ rawText: "not valid json at all" }),
+      logger,
+    });
+    expect(malformed).toEqual({
+      allowed: true,
+      source: "llm_fallback",
+      reason: null,
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
 });

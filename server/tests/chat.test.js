@@ -321,4 +321,48 @@ describe("Fan chat API & WebSocket", () => {
       await new Promise((r) => srv2.close(r));
     }
   });
+
+  it("isolates chat rate limits per user and allows posting again once the window expires", async () => {
+    const shortChatService = new ChatService({
+      simulator,
+      rateLimitMax: 2,
+      rateLimitWindowMs: 2500,
+      moderateFn: moderateMock,
+      logger: { warn: vi.fn(), error: vi.fn() },
+    });
+    const shortApp = createApp({
+      jwtSecret: TEST_JWT_SECRET,
+      simulator,
+      chatService: shortChatService,
+    });
+
+    for (let i = 0; i < 2; i += 1) {
+      const ok = await request(shortApp)
+        .post("/api/matches/demo/chat")
+        .set("Authorization", `Bearer ${fan1Token}`)
+        .send({ text: `Msg ${i + 1}` });
+      expect(ok.status).toBe(201);
+    }
+
+    const fan1Blocked = await request(shortApp)
+      .post("/api/matches/demo/chat")
+      .set("Authorization", `Bearer ${fan1Token}`)
+      .send({ text: "Msg 3" });
+    expect(fan1Blocked.status).toBe(429);
+
+    // Fan 2 has an independent limit and is not blocked.
+    const fan2Ok = await request(shortApp)
+      .post("/api/matches/demo/chat")
+      .set("Authorization", `Bearer ${fan2Token}`)
+      .send({ text: "Fan 2 clean msg" });
+    expect(fan2Ok.status).toBe(201);
+
+    // After the 2500ms window expires, Fan 1 can post again.
+    await new Promise((r) => setTimeout(r, 2600));
+    const fan1Recovered = await request(shortApp)
+      .post("/api/matches/demo/chat")
+      .set("Authorization", `Bearer ${fan1Token}`)
+      .send({ text: "Back after window" });
+    expect(fan1Recovered.status).toBe(201);
+  });
 });

@@ -1,6 +1,11 @@
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AskService } from "../src/ai/askService.js";
+import {
+  AskService,
+  answerFixedQuery,
+  buildStatsFromBalls,
+  findMentionedPlayer,
+} from "../src/ai/askService.js";
 import { createApp } from "../src/app.js";
 import { MatchSimulator } from "../src/simulator/matchSimulator.js";
 import { DEMO_MATCH_ID } from "../src/simulator/teams.js";
@@ -313,5 +318,77 @@ describe("Ask the match API", () => {
       .set("X-Forwarded-For", "203.0.113.5")
       .send({ question: "What is the score?" });
     expect(blockedByIp.status).toBe(429);
+  });
+
+  it("grounds stats accurately for wides/byes/runouts, bowler ties, and historical innings", () => {
+    const balls = [
+      {
+        seq: 1,
+        over: 1,
+        ballInOver: 1,
+        isLegal: false,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 0,
+        extras: 2,
+        extraType: "wide",
+        wicket: null,
+      },
+      {
+        seq: 2,
+        over: 1,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 0,
+        extras: 4,
+        extraType: "legbye",
+        wicket: null,
+      },
+      {
+        seq: 3,
+        over: 1,
+        ballInOver: 2,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 0,
+        extras: 0,
+        extraType: null,
+        wicket: { kind: "runout", playerOut: "Rohan Deshmukh" },
+      },
+    ];
+
+    const stats = buildStatsFromBalls(balls);
+    expect(stats.scorecard.runs).toBe(6);
+    expect(stats.scorecard.wickets).toBe(1);
+    expect(stats.scorecard.legalBalls).toBe(2);
+
+    const aarav = stats.batters.find((b) => b.name === "Aarav Kulkarni");
+    expect(aarav.balls).toBe(2); // Wide excluded from balls faced.
+    expect(aarav.runs).toBe(0);
+
+    const samarth = stats.bowlers.find((b) => b.name === "Samarth Hegde");
+    expect(samarth.runs).toBe(2); // Legbyes excluded from bowler runs conceded.
+    expect(samarth.wickets).toBe(0); // Runout not credited to bowler.
+
+    const bestBowlerZeroWickets = answerFixedQuery({
+      intent: "best_bowler",
+      matchNumber: 1,
+      innings: 1,
+      battingTeam: "Mumbai Mavericks",
+      bowlingTeam: "Bengaluru Blaze",
+      inningsBalls: balls,
+    });
+    expect(bestBowlerZeroWickets).toMatch(/no wickets taken yet/i);
+    expect(bestBowlerZeroWickets).toContain("Samarth Hegde (0/2 in 0.2 overs)");
+
+    expect(findMentionedPlayer("How did Kulkarni play?", ["Aarav Kulkarni", "Rohan Deshmukh"])).toBe(
+      "Aarav Kulkarni"
+    );
   });
 });

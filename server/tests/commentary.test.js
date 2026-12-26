@@ -141,6 +141,41 @@ describe("AI ball commentary validation", () => {
     expect(
       validateCommentaryLine("Aarav Kulkarni clips Samarth Hegde for 1 run.", baseBall).valid
     ).toBe(true);
+
+    // Rejects multi-line output, dot-word on scoring ball, wrong run word, and invented extras.
+    expect(
+      validateCommentaryLine("Aarav Kulkarni plays Samarth Hegde\nSecond line", baseBall).valid
+    ).toBe(false);
+    expect(
+      validateCommentaryLine("Dot ball from Samarth Hegde to Aarav Kulkarni.", baseBall).valid
+    ).toBe(false);
+    expect(
+      validateCommentaryLine("SIX! Aarav Kulkarni hits Samarth Hegde!", baseBall).valid
+    ).toBe(false);
+    expect(
+      validateCommentaryLine("Wide ball from Samarth Hegde to Aarav Kulkarni!", baseBall).valid
+    ).toBe(false);
+
+    // Extras must match exact extraType and template builder stays accurate.
+    const wideBall = { ...baseBall, isLegal: false, batterRuns: 0, extras: 1, extraType: "wide" };
+    expect(
+      validateCommentaryLine("Samarth Hegde bowls a delivery to Aarav Kulkarni.", wideBall).valid
+    ).toBe(false);
+    expect(
+      validateCommentaryLine("Wide ball from Samarth Hegde, 1 run added.", wideBall).valid
+    ).toBe(true);
+
+    const tpl = buildTemplateCommentary({
+      ...baseBall,
+      batterRuns: 4,
+      extras: 1,
+      extraType: "noball",
+      isLegal: false,
+    });
+    expect(tpl).toContain("No-ball");
+    expect(tpl).toContain("Samarth Hegde");
+    expect(tpl).toContain("Aarav Kulkarni");
+    expect(tpl).toContain("5 total runs");
   });
 });
 

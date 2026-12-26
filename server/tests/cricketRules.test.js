@@ -328,4 +328,54 @@ describe("innings endings and transitions", () => {
     expect(rebuilt.nonStriker).toBe(state.nonStriker);
     expect(rebuilt.seq).toBe(state.seq);
   });
+
+  it("handles empty history rebuilds, tie chase finishes, 10th wicket on wide, and target scorecard", () => {
+    const emptyRebuilt = buildStateFromBalls({
+      matchId: DEMO_MATCH_ID,
+      teams: DEMO_TEAMS,
+      inningsBalls: [],
+      rng: () => 0,
+    });
+    expect(emptyRebuilt.runs).toBe(0);
+    expect(emptyRebuilt.legalBalls).toBe(0);
+    expect(emptyRebuilt.seq).toBe(0);
+
+    expect(
+      computeScorecard({ runs: 10, wickets: 1, legalBalls: 3, target: 150 })
+    ).toEqual({
+      runs: 10,
+      wickets: 1,
+      legalBalls: 3,
+      overs: "0.3",
+      runRate: 20,
+      target: 150,
+    });
+
+    // 10th wicket on a wide ends innings as all_out without counting a legal ball.
+    let s1 = makeState();
+    for (let w = 0; w < 9; w += 1) {
+      s1 = applyDelivery(s1, { wicket: { kind: "bowled" } }).nextState;
+    }
+    const wideStump = applyDelivery(s1, {
+      extras: 1,
+      extraType: "wide",
+      wicket: { kind: "stumped" },
+    });
+    expect(wideStump.ballRecord.isLegal).toBe(false);
+    expect(wideStump.nextState.inningsEnded).toBe(true);
+    expect(wideStump.nextState.inningsEndReason).toBe("all_out");
+
+    // Innings 2 ending at 20 overs with runs === target - 1 results in tied match end.
+    let chase = advanceAfterInningsEnd(wideStump.nextState, DEMO_TEAMS, () => 0);
+    expect(chase.target).toBe(2);
+    chase = applyDelivery(chase, { batterRuns: 1 }, { rng: () => 0 }).nextState;
+    for (let i = 1; i < 120; i += 1) {
+      chase = applyDelivery(chase, { batterRuns: 0 }, { rng: () => 0 }).nextState;
+    }
+    expect(chase.runs).toBe(1);
+    expect(chase.legalBalls).toBe(120);
+    expect(chase.inningsEnded).toBe(true);
+    expect(chase.inningsEndReason).toBe("overs_completed");
+    expect(chase.matchEnded).toBe(true);
+  });
 });

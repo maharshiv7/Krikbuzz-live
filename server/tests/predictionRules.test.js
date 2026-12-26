@@ -131,5 +131,28 @@ describe("predictionRules", () => {
         },
       })
     ).toEqual({ matchNumber: 3, innings: 1, over: 1 });
+
+    // Null summary returns null; early all-out in innings 1 transitioned to innings 2 opens innings 2 over 1.
+    expect(getOpenPredictionTarget(null)).toBeNull();
+    expect(
+      getOpenPredictionTarget({
+        matchNumber: 1,
+        innings: 2,
+        scorecard: { legalBalls: 0 },
+        lastBall: {
+          matchNumber: 1,
+          innings: 1,
+          over: 3,
+          isLegal: true,
+          inningsEnded: true,
+        },
+      })
+    ).toEqual({ matchNumber: 1, innings: 2, over: 1 });
+
+    // Invalid buckets and non-integer/missing prediction fields reject strictly.
+    expect(() => scorePrediction("bad", 5)).toThrow(/Invalid prediction bucket/);
+    expect(() => parsePredictionInput({ innings: 1, over: 1.5, bucket: "0-5" })).toThrow();
+    expect(() => parsePredictionInput({ innings: 1, over: "1", bucket: "0-5" })).toThrow();
+    expect(() => parsePredictionInput({})).toThrow();
   });
 });
