@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchState.js";
 import { formatSavedTime } from "../lib/offlineCache.js";
+import { getTeamTheme } from "../lib/teamTheme.js";
 import { computeWinProbabilityFromMatch } from "../lib/winProbability.js";
 import { WinProbabilityBar } from "./WinProbabilityBar.jsx";
 
@@ -108,6 +110,20 @@ function StadiumBackdrop() {
   );
 }
 
+function getEventBanner(ball) {
+  if (!ball) return null;
+  if (ball.wicket) {
+    return { label: "WICKET!", classes: "bg-rose-500 text-white shadow-rose-950/40" };
+  }
+  if (ball.batterRuns === 6) {
+    return { label: "SIX!", classes: "bg-[#a3e635] text-[#0b1630] shadow-lime-950/30" };
+  }
+  if (ball.batterRuns === 4) {
+    return { label: "FOUR!", classes: "bg-sky-300 text-[#0b1630] shadow-sky-950/30" };
+  }
+  return null;
+}
+
 export function ScoreboardCard({
   match,
   inningsBalls,
@@ -119,6 +135,30 @@ export function ScoreboardCard({
   simulating,
   simulateError,
 }) {
+  const [eventBanner, setEventBanner] = useState(null);
+  const lastSeenSeqRef = useRef(null);
+  const lastBall = match?.lastBall;
+
+  useEffect(() => {
+    const seq = lastBall?.seq ?? null;
+    if (seq === null) {
+      return;
+    }
+    if (lastSeenSeqRef.current === null) {
+      lastSeenSeqRef.current = seq;
+      return;
+    }
+    if (seq > lastSeenSeqRef.current) {
+      lastSeenSeqRef.current = seq;
+      const banner = getEventBanner(lastBall);
+      if (banner) {
+        setEventBanner(banner);
+        const timer = setTimeout(() => setEventBanner(null), 1800);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [lastBall]);
+
   if (!match) {
     return null;
   }
@@ -126,13 +166,15 @@ export function ScoreboardCard({
   const { scorecard } = match;
   const isCompleted = match.status === "completed";
   const isAdmin = user?.role === "admin";
-  const lastBall = match.lastBall;
   const currentOver = getCurrentOverSummary(inningsBalls, match);
+  const legalInCurrentOver = currentOver.balls.filter((b) => b.isLegal).length;
+  const remainingGhostBalls = Math.max(0, 6 - legalInCurrentOver);
   const winProbability = match.winProbability || computeWinProbabilityFromMatch(match);
 
   const battingShort =
     match.teams?.find((t) => t.name === match.battingTeam)?.shortName ||
     match.battingTeam?.slice(0, 3).toUpperCase();
+  const teamTheme = getTeamTheme(match.battingTeam, battingShort);
 
   const runsNeeded =
     match.target !== null && match.target !== undefined
@@ -165,10 +207,12 @@ export function ScoreboardCard({
       <div className="relative z-10">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-7 items-center rounded-md bg-white/15 px-2 text-xs font-bold tracking-wide text-[#a3e635] ring-1 ring-white/20">
+            <span
+              className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-extrabold tracking-wide ${teamTheme.pillDark}`}
+            >
               {battingShort}
             </span>
-            <p className="text-sm font-semibold text-white sm:text-base">
+            <p className="font-display text-sm font-bold text-white sm:text-base">
               {match.battingTeam}
             </p>
             <span className="text-xs text-blue-200">
@@ -181,6 +225,15 @@ export function ScoreboardCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {eventBanner && (
+              <span
+                role="status"
+                aria-live="polite"
+                className={`animate-bounce rounded-full px-3 py-1 text-xs font-extrabold tracking-wider uppercase shadow-sm ${eventBanner.classes}`}
+              >
+                {eventBanner.label}
+              </span>
+            )}
             {offline && (
               <span
                 role="status"
@@ -203,7 +256,7 @@ export function ScoreboardCard({
         </div>
 
         <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <p className="text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl">
+          <p className="font-display text-4xl font-extrabold tracking-tight text-white tabular-nums sm:text-5xl">
             {scorecard.runs}/{scorecard.wickets}
           </p>
           <span className="text-base font-medium text-blue-100 tabular-nums sm:text-lg">
@@ -260,10 +313,17 @@ export function ScoreboardCard({
           </div>
         )}
 
-        <div className="mt-4 grid grid-cols-1 gap-2 rounded-xl bg-[#05102b]/65 p-3 text-xs ring-1 ring-white/10 sm:grid-cols-3">
-          <div className="min-w-0">
-            <p className="text-[11px] text-blue-100">Striker *</p>
-            <p className="truncate font-semibold text-white">
+        <div className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+          <div className="min-w-0 rounded-xl bg-[#05102b]/65 px-3 py-2.5 ring-1 ring-white/12">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-blue-200">Striker *</p>
+              {strikerStats && (
+                <span className="text-[10px] text-blue-200/90 tabular-nums">
+                  SR {strikerStats.strikeRate.toFixed(0)}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate font-semibold text-white">
               {match.striker}
               <span className="sr-only"> (on strike)</span>
               {strikerStats && (
@@ -273,9 +333,16 @@ export function ScoreboardCard({
               )}
             </p>
           </div>
-          <div className="min-w-0">
-            <p className="text-[11px] text-blue-100">Non-striker</p>
-            <p className="truncate font-medium text-blue-50">
+          <div className="min-w-0 rounded-xl bg-[#05102b]/65 px-3 py-2.5 ring-1 ring-white/12">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-blue-200">Non-striker</p>
+              {nonStrikerStats && (
+                <span className="text-[10px] text-blue-200/90 tabular-nums">
+                  SR {nonStrikerStats.strikeRate.toFixed(0)}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate font-medium text-blue-50">
               {match.nonStriker}
               {nonStrikerStats && (
                 <span className="ml-1.5 font-normal text-blue-100 tabular-nums">
@@ -284,9 +351,16 @@ export function ScoreboardCard({
               )}
             </p>
           </div>
-          <div className="min-w-0">
-            <p className="text-[11px] text-blue-100">Bowler</p>
-            <p className="truncate font-semibold text-[#a3e635]">
+          <div className="min-w-0 rounded-xl bg-[#05102b]/65 px-3 py-2.5 ring-1 ring-white/12">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-blue-200">Bowler</p>
+              {bowlerStats && (
+                <span className="text-[10px] text-blue-200/90 tabular-nums">
+                  Econ {bowlerStats.economy.toFixed(1)}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate font-semibold text-[#a3e635]">
               {match.bowler}
               <span className="sr-only"> (current bowler)</span>
               {bowlerStats && (
@@ -306,19 +380,28 @@ export function ScoreboardCard({
             {currentOver.balls.length === 0 ? (
               <span className="text-xs text-blue-100">Waiting for first ball…</span>
             ) : (
-              currentOver.balls.map((b) => {
-                const pill = getMiniBallPill(b);
-                return (
+              <>
+                {currentOver.balls.map((b) => {
+                  const pill = getMiniBallPill(b);
+                  return (
+                    <span
+                      key={b.seq}
+                      title={pill.srLabel}
+                      className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums shadow-xs ${pill.classes}`}
+                    >
+                      <span className="sr-only">{pill.srLabel}</span>
+                      <span aria-hidden="true">{pill.text}</span>
+                    </span>
+                  );
+                })}
+                {Array.from({ length: remainingGhostBalls }).map((_, idx) => (
                   <span
-                    key={b.seq}
-                    title={pill.srLabel}
-                    className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${pill.classes}`}
-                  >
-                    <span className="sr-only">{pill.srLabel}</span>
-                    <span aria-hidden="true">{pill.text}</span>
-                  </span>
-                );
-              })
+                    key={`ghost-${idx}`}
+                    aria-hidden="true"
+                    className="inline-flex h-7 w-7 rounded-full border border-dashed border-white/25 bg-white/[0.04]"
+                  />
+                ))}
+              </>
             )}
           </div>
 

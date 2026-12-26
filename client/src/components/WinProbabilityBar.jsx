@@ -1,9 +1,13 @@
+import { getTeamTheme } from "../lib/teamTheme.js";
+
 export function WinProbabilityBar({ winProbability, dark = false }) {
   if (!winProbability?.teams || winProbability.teams.length < 2) {
     return null;
   }
 
   const [teamA, teamB] = winProbability.teams;
+  const themeA = getTeamTheme(teamA.name, teamA.shortName, 0);
+  const themeB = getTeamTheme(teamB.name, teamB.shortName, 1);
 
   return (
     <div
@@ -21,10 +25,10 @@ export function WinProbabilityBar({ winProbability, dark = false }) {
       </div>
 
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold tabular-nums">
-        <span className={dark ? "text-white" : "text-slate-900"}>
+        <span className={dark ? themeA.textDark : themeA.textLight}>
           {teamA.shortName || teamA.name} {teamA.probability}%
         </span>
-        <span className={dark ? "text-[#a3e635]" : "text-blue-700"}>
+        <span className={dark ? themeB.textDark : themeB.textLight}>
           {teamB.probability}% {teamB.shortName || teamB.name}
         </span>
       </div>
@@ -38,11 +42,11 @@ export function WinProbabilityBar({ winProbability, dark = false }) {
       >
         <div
           style={{ width: `${teamA.probability}%` }}
-          className={dark ? "bg-sky-400 transition-all" : "bg-blue-600 transition-all"}
+          className={`${dark ? themeA.barDark : themeA.barLight} transition-all duration-300`}
         />
         <div
           style={{ width: `${teamB.probability}%` }}
-          className={dark ? "bg-[#a3e635] transition-all" : "bg-[#0b1630] transition-all"}
+          className={`${dark ? themeB.barDark : themeB.barLight} transition-all duration-300`}
         />
       </div>
     </div>

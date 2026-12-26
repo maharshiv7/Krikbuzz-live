@@ -46,6 +46,42 @@ function getBallBadge(ball) {
   };
 }
 
+function getRowHighlight(ball) {
+  if (ball.wicket) {
+    return "border-l-4 border-l-rose-500 bg-rose-50/45";
+  }
+  if (ball.batterRuns === 6) {
+    return "border-l-4 border-l-[#65a30d] bg-lime-50/45";
+  }
+  if (ball.batterRuns === 4) {
+    return "border-l-4 border-l-blue-600 bg-blue-50/40";
+  }
+  return "";
+}
+
+function buildOverSummaries(balls = []) {
+  const map = new Map();
+  for (const ball of balls) {
+    const key = `${ball.matchNumber}:${ball.innings}:${ball.over}`;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = {
+        over: ball.over,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        maxSeq: ball.seq,
+      };
+      map.set(key, entry);
+    }
+    entry.runs += (ball.batterRuns || 0) + (ball.extras || 0);
+    if (ball.wicket) entry.wickets += 1;
+    if (ball.isLegal) entry.legalBalls += 1;
+    if (ball.seq > entry.maxSeq) entry.maxSeq = ball.seq;
+  }
+  return map;
+}
+
 function describeBall(ball) {
   const total = (ball.batterRuns || 0) + (ball.extras || 0);
   if (ball.wicket) {
@@ -151,6 +187,8 @@ export function BallFeed({
     containerRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
 
+  const overSummaries = buildOverSummaries(balls);
+
   return (
     <div ref={containerRef}>
       {hiddenNewCount > 0 && (
@@ -172,47 +210,69 @@ export function BallFeed({
       <ul aria-label="Ball by ball feed" className="divide-y divide-slate-100">
         {sliced.map((ball) => {
           const badge = getBallBadge(ball);
+          const overKey = `${ball.matchNumber}:${ball.innings}:${ball.over}`;
+          const overMeta = overSummaries.get(overKey);
+          const showOverSummary =
+            overMeta && overMeta.legalBalls >= 6 && overMeta.maxSeq === ball.seq;
+
           return (
-            <li key={ball.seq} className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
-              <span className="mt-1 w-9 shrink-0 text-xs font-semibold text-slate-600 tabular-nums">
-                {ball.over - 1}.{ball.ballInOver}
-              </span>
-
-              <span
-                className={`mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums ${badge.classes}`}
-              >
-                <span className="sr-only">{badge.srLabel}</span>
-                <span aria-hidden="true">{badge.text}</span>
-              </span>
-
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-900 break-words [overflow-wrap:anywhere]">
-                  {ball.commentary || describeBall(ball)}
-                </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
-                  <span>
-                    Match #{ball.matchNumber} • Inn {ball.innings}
+            <li key={ball.seq} className="overflow-hidden">
+              {showOverSummary && (
+                <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-[#0b1630]/[0.04] px-4 py-1.5 text-[11px] font-bold text-slate-700 sm:px-5">
+                  <span className="tracking-wide uppercase">
+                    End of Over {overMeta.over}
                   </span>
-                  <span aria-hidden="true">•</span>
-                  {ball.commentarySource === "ai" ? (
-                    <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                      AI commentary
-                    </span>
-                  ) : ball.commentarySource === "template" ? (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
-                      Template
-                    </span>
-                  ) : (
-                    <span className="text-slate-600">Live update</span>
-                  )}
-                  <span aria-hidden="true">•</span>
-                  <span className="text-slate-600 tabular-nums">#{ball.seq}</span>
+                  <span className="tabular-nums text-blue-800">
+                    {overMeta.runs} {overMeta.runs === 1 ? "run" : "runs"} •{" "}
+                    {overMeta.wickets}{" "}
+                    {overMeta.wickets === 1 ? "wicket" : "wickets"}
+                  </span>
                 </div>
-                {ball.inningsEnded && (
-                  <p className="mt-1 text-xs font-semibold text-blue-700">
-                    Innings {ball.innings} ended ({ball.inningsEndReason?.replace(/_/g, " ")})
+              )}
+
+              <div
+                className={`flex items-start gap-3 px-4 py-3.5 sm:px-5 ${getRowHighlight(
+                  ball
+                )}`}
+              >
+                <span className="mt-1 w-9 shrink-0 text-xs font-semibold text-slate-600 tabular-nums">
+                  {ball.over - 1}.{ball.ballInOver}
+                </span>
+
+                <span
+                  className={`mt-0.5 flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums shadow-2xs ${badge.classes}`}
+                >
+                  <span className="sr-only">{badge.srLabel}</span>
+                  <span aria-hidden="true">{badge.text}</span>
+                </span>
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-900 break-words [overflow-wrap:anywhere]">
+                    {ball.commentary || describeBall(ball)}
                   </p>
-                )}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+                    <span>
+                      Match #{ball.matchNumber} • Inn {ball.innings}
+                    </span>
+                    <span aria-hidden="true">•</span>
+                    {ball.commentarySource === "ai" ? (
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                        AI commentary
+                      </span>
+                    ) : ball.commentarySource === "template" ? (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                        Template
+                      </span>
+                    ) : (
+                      <span className="text-slate-600">Live update</span>
+                    )}
+                  </div>
+                  {ball.inningsEnded && (
+                    <p className="mt-1 text-xs font-semibold text-blue-700">
+                      Innings {ball.innings} ended ({ball.inningsEndReason?.replace(/_/g, " ")})
+                    </p>
+                  )}
+                </div>
               </div>
             </li>
           );

@@ -1,6 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 
 const MAX_CHAT_CHARS = 300;
+const AVATAR_TONES = [
+  "bg-blue-600 text-white",
+  "bg-[#0b1630] text-[#a3e635]",
+  "bg-emerald-700 text-white",
+  "bg-indigo-600 text-white",
+  "bg-rose-600 text-white",
+];
+
+function getInitials(name = "Fan") {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "F";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function getAvatarTone(name = "") {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
 
 export function ChatPanel({
   messages,
@@ -133,28 +155,40 @@ export function ChatPanel({
                           : "border border-slate-200/80 bg-slate-50"
                       }`}
                     >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate font-bold text-slate-900">
-                          {msg.name}
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold ${getAvatarTone(
+                            msg.name
+                          )}`}
+                        >
+                          {getInitials(msg.name)}
                         </span>
-                        {msg.pending ? (
-                          <span className="shrink-0 text-[10px] font-semibold text-blue-700">
-                            Sending...
-                          </span>
-                        ) : (
-                          msg.createdAt && (
-                            <span className="shrink-0 text-[10px] text-slate-600 tabular-nums">
-                              {new Date(msg.createdAt).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="truncate font-bold text-slate-900">
+                              {msg.name}
                             </span>
-                          )
-                        )}
+                            {msg.pending ? (
+                              <span className="shrink-0 text-[10px] font-semibold text-blue-700">
+                                Sending...
+                              </span>
+                            ) : (
+                              msg.createdAt && (
+                                <span className="shrink-0 text-[10px] text-slate-600 tabular-nums">
+                                  {new Date(msg.createdAt).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                              )
+                            )}
+                          </div>
+                          <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-slate-800">
+                            {msg.text}
+                          </p>
+                        </div>
                       </div>
-                      <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-slate-800">
-                        {msg.text}
-                      </p>
                     </li>
                   );
                 })}

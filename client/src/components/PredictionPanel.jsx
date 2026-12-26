@@ -1,9 +1,9 @@
 import { useRef } from "react";
 
 const BUCKETS = [
-  { id: "0-5", label: "0-5" },
-  { id: "6-10", label: "6-10" },
-  { id: "11+", label: "11+" },
+  { id: "0-5", label: "0-5", hint: "Quiet" },
+  { id: "6-10", label: "6-10", hint: "Steady" },
+  { id: "11+", label: "11+", hint: "Big over" },
 ];
 
 export function PredictionPanel({
@@ -141,13 +141,22 @@ export function PredictionPanel({
                 disabled={disabled}
                 aria-pressed={isSelected}
                 onClick={() => handleSelect(b.id)}
-                className={`min-h-[44px] rounded-xl border px-2 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed ${
+                className={`flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-2 py-2 transition disabled:cursor-not-allowed ${
                   isSelected
-                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                    ? "border-blue-600 bg-blue-600 text-white shadow-sm ring-2 ring-blue-600/25"
                     : "border-blue-200 bg-white text-blue-800 hover:border-blue-500 hover:bg-blue-50 disabled:opacity-55"
                 }`}
               >
-                {isBusy ? "…" : b.label}
+                <span className="text-sm font-bold leading-tight">
+                  {isBusy ? "…" : b.label}
+                </span>
+                <span
+                  className={`mt-0.5 text-[10px] font-medium ${
+                    isSelected ? "text-blue-100" : "text-slate-500"
+                  }`}
+                >
+                  {b.hint}
+                </span>
               </button>
             );
           })}

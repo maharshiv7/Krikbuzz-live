@@ -1012,24 +1012,26 @@ export default function App() {
               )}
             </button>
             {user ? (
-              <>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-500 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+              >
                 {user.role === "admin" && (
-                  <span className="hidden rounded-md bg-white/10 px-2 py-1 text-xs font-semibold text-[#a3e635] sm:inline-block">
+                  <span className="rounded bg-[#a3e635] px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-[#0b1630] uppercase">
                     Admin
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-500 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
-                >
-                  <span className="max-w-[95px] truncate">{user.name}</span>
-                  <span aria-hidden="true" className="text-slate-300">
-                    •
-                  </span>
-                  <span>Sign out</span>
-                </button>
-              </>
+                {user.role !== "admin" || user.name.toLowerCase() !== "admin" ? (
+                  <>
+                    <span className="max-w-[95px] truncate">{user.name}</span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      •
+                    </span>
+                  </>
+                ) : null}
+                <span>Sign out</span>
+              </button>
             ) : (
               <>
                 <button
@@ -1204,22 +1206,26 @@ export default function App() {
                   <p
                     aria-live="polite"
                     aria-label="Connection status"
-                    className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-700 uppercase"
+                    className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-slate-700 uppercase"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`inline-block h-2 w-2 rounded-full ${
-                        isCompletedMatch
-                          ? "bg-slate-500"
-                          : wsStatus === "live"
-                            ? "bg-emerald-600"
-                            : wsStatus === "offline"
-                              ? "bg-rose-600"
-                              : wsStatus === "reconnecting"
-                                ? "bg-amber-500 animate-pulse"
-                                : "bg-slate-500"
-                      }`}
-                    />
+                    <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
+                      {!isCompletedMatch && wsStatus === "live" && (
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      )}
+                      <span
+                        className={`relative inline-block h-2 w-2 rounded-full ${
+                          isCompletedMatch
+                            ? "bg-slate-500"
+                            : wsStatus === "live"
+                              ? "bg-emerald-600"
+                              : wsStatus === "offline"
+                                ? "bg-rose-600"
+                                : wsStatus === "reconnecting"
+                                  ? "bg-amber-500 animate-pulse"
+                                  : "bg-slate-500"
+                        }`}
+                      />
+                    </span>
                     {statusLabel}
                   </p>
                 </div>
