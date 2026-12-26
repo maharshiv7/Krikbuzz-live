@@ -140,6 +140,12 @@ export function ScoreboardCard({
   const lastBall = match?.lastBall;
 
   useEffect(() => {
+    if (simulating) {
+      setEventBanner(null);
+    }
+  }, [simulating]);
+
+  useEffect(() => {
     const seq = lastBall?.seq ?? null;
     if (seq === null) {
       return;
@@ -151,9 +157,9 @@ export function ScoreboardCard({
     if (seq > lastSeenSeqRef.current) {
       lastSeenSeqRef.current = seq;
       const banner = getEventBanner(lastBall);
+      setEventBanner(banner);
       if (banner) {
-        setEventBanner(banner);
-        const timer = setTimeout(() => setEventBanner(null), 1800);
+        const timer = setTimeout(() => setEventBanner(null), 2200);
         return () => clearTimeout(timer);
       }
     }
