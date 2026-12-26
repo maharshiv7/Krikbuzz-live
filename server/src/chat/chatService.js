@@ -107,7 +107,12 @@ export class ChatService extends EventEmitter {
 
   async postMessage({ matchId, user, text }) {
     const totalStart = performance.now();
-    if (!this._simulator || !this._simulator.hasMatch(matchId)) {
+    const ref = this._simulator?.parseMatchRef
+      ? this._simulator.parseMatchRef(matchId)
+      : this._simulator?.hasMatch(matchId)
+        ? { isLive: true, matchId }
+        : null;
+    if (!ref) {
       throw new AppError(404, "Match not found");
     }
 
@@ -163,12 +168,12 @@ export class ChatService extends EventEmitter {
       );
     }
 
-    const summary = this._simulator.getMatchSummary();
-    const matchNumber = summary?.matchNumber ?? 1;
+    const summary = ref.isLive ? this._simulator.getMatchSummary() : ref.summary;
+    const matchNumber = ref.isLive ? summary?.matchNumber ?? 1 : ref.matchNumber;
 
     const saveStart = performance.now();
     const saved = await this._chatModel.create({
-      matchId,
+      matchId: ref.matchId,
       matchNumber,
       userId: user._id,
       name: user.name,
@@ -179,7 +184,7 @@ export class ChatService extends EventEmitter {
 
     const publicMessage = toPublicChatMessage(saved);
     const broadcastStart = performance.now();
-    this.emit("chat", publicMessage);
+    this.emit("chat", { ...publicMessage, matchId });
     const broadcastMs = +(performance.now() - broadcastStart).toFixed(2);
     const totalMs = +(performance.now() - totalStart).toFixed(2);
 
@@ -203,12 +208,22 @@ export class ChatService extends EventEmitter {
   }
 
   async getRecentMessages(matchId, limit = this._recentLimit) {
-    if (!this._simulator || !this._simulator.hasMatch(matchId)) {
+    const ref = this._simulator?.parseMatchRef
+      ? this._simulator.parseMatchRef(matchId)
+      : this._simulator?.hasMatch(matchId)
+        ? { isLive: true, matchId }
+        : null;
+    if (!ref) {
       return null;
     }
 
+    const filter = { matchId: ref.matchId };
+    if (!ref.isLive && ref.matchNumber) {
+      filter.matchNumber = ref.matchNumber;
+    }
+
     const docs = await this._chatModel
-      .find({ matchId })
+      .find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean();

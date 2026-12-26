@@ -11,6 +11,7 @@ import { AskRateLimit } from "./models/AskRateLimit.js";
 import { Ball } from "./models/Ball.js";
 import { ChatMessage } from "./models/ChatMessage.js";
 import { ChatRateLimit } from "./models/ChatRateLimit.js";
+import { Match } from "./models/Match.js";
 import { Prediction } from "./models/Prediction.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
@@ -25,6 +26,7 @@ async function startServer() {
   await Promise.all([
     User.init(),
     Ball.init(),
+    Match.init(),
     SimulatorLock.init(),
     Prediction.init(),
     ChatMessage.init(),

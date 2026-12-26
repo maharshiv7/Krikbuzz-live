@@ -1,4 +1,6 @@
 import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchState.js";
+import { computeWinProbabilityFromMatch } from "../lib/winProbability.js";
+import { WinProbabilityBar } from "./WinProbabilityBar.jsx";
 
 function getMiniBallPill(ball) {
   if (ball.wicket) {
@@ -119,9 +121,11 @@ export function ScoreboardCard({
   }
 
   const { scorecard } = match;
+  const isCompleted = match.status === "completed";
   const isAdmin = user?.role === "admin";
   const lastBall = match.lastBall;
   const currentOver = getCurrentOverSummary(inningsBalls, match);
+  const winProbability = match.winProbability || computeWinProbabilityFromMatch(match);
 
   const battingShort =
     match.teams?.find((t) => t.name === match.battingTeam)?.shortName ||
@@ -165,11 +169,15 @@ export function ScoreboardCard({
               {match.battingTeam}
             </p>
             <span className="text-xs text-blue-200">
-              {match.innings === 1 ? "1st innings" : "2nd innings"}
+              {isCompleted
+                ? "Completed"
+                : match.innings === 1
+                  ? "1st innings"
+                  : "2nd innings"}
             </span>
           </div>
 
-          {isAdmin && (
+          {isAdmin && !isCompleted && (
             <button
               type="button"
               onClick={onSimulate}
@@ -197,7 +205,12 @@ export function ScoreboardCard({
               {Number(scorecard.runRate || 0).toFixed(2)}
             </strong>
           </span>
-          {runsNeeded !== null ? (
+          {isCompleted && match.firstInningsScore ? (
+            <span className="text-blue-100 tabular-nums">
+              {match.firstInningsScore.team}: {match.firstInningsScore.runs}/
+              {match.firstInningsScore.wickets} ({match.firstInningsScore.overs} ov)
+            </span>
+          ) : runsNeeded !== null ? (
             <span className="font-medium text-blue-50">
               Need{" "}
               <strong className="text-[#a3e635] tabular-nums">{runsNeeded}</strong>{" "}
@@ -210,12 +223,27 @@ export function ScoreboardCard({
           )}
         </div>
 
-        {lastBall?.inningsEnded && (
+        {isCompleted && match.result?.text && (
+          <div
+            role="status"
+            className="mt-3 rounded-lg border border-[#a3e635]/40 bg-[#a3e635]/15 px-3 py-2 text-xs font-bold text-[#ecfccb]"
+          >
+            Result: {match.result.text}
+          </div>
+        )}
+
+        {!isCompleted && lastBall?.inningsEnded && (
           <div
             role="status"
             className="mt-3 rounded-lg border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 text-xs font-medium text-amber-100"
           >
             Innings ended ({lastBall.inningsEndReason?.replace(/_/g, " ")}) — starting next innings
+          </div>
+        )}
+
+        {winProbability && (
+          <div className="mt-4">
+            <WinProbabilityBar winProbability={winProbability} dark />
           </div>
         )}
 

@@ -3,7 +3,9 @@ import { AskPanel } from "./components/AskPanel.jsx";
 import { AuthModal } from "./components/AuthModal.jsx";
 import { BallFeed } from "./components/BallFeed.jsx";
 import { ChatPanel } from "./components/ChatPanel.jsx";
+import { HomePage } from "./components/HomePage.jsx";
 import { LeaderboardPanel } from "./components/LeaderboardPanel.jsx";
+import { PlayingXiPanel } from "./components/PlayingXiPanel.jsx";
 import { PredictionPanel } from "./components/PredictionPanel.jsx";
 import { ScoreboardCard } from "./components/ScoreboardCard.jsx";
 import { ScorecardPanel } from "./components/ScorecardPanel.jsx";
@@ -32,9 +34,16 @@ import {
 } from "./lib/matchState.js";
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
-const MATCH_ID = "demo";
-const TABS = ["commentary", "scorecard", "leaderboard"];
+const TABS = ["live", "scorecard", "commentary", "playing-xi"];
 const SLOW_WAKEUP_DELAY_MS = 3500;
+
+function parseRoute(pathname = "/") {
+  const matchRoute = pathname.match(/^\/matches\/([^/]+)\/?$/);
+  if (matchRoute) {
+    return { view: "match", matchId: decodeURIComponent(matchRoute[1]) };
+  }
+  return { view: "home", matchId: null };
+}
 
 function BrandMark() {
   return (
@@ -73,8 +82,14 @@ export default function App() {
     initialSession.expired ? "Your previous session expired. Please sign in again." : ""
   );
 
+  const [route, setRoute] = useState(() => parseRoute(window.location.pathname));
+
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
+
+  const [homeMatches, setHomeMatches] = useState([]);
+  const [homeLoading, setHomeLoading] = useState(false);
+  const [homeError, setHomeError] = useState("");
 
   const [matchState, dispatchMatch] = useReducer(matchReducer, {
     match: null,
@@ -103,7 +118,7 @@ export default function App() {
   const [askingMatch, setAskingMatch] = useState(false);
   const [askError, setAskError] = useState("");
 
-  const [activeTab, setActiveTab] = useState("commentary");
+  const [activeTab, setActiveTab] = useState("live");
   const [predictionsByKey, setPredictionsByKey] = useState(() =>
     loadUserPredictions(initialSession.user?.id)
   );
@@ -116,9 +131,29 @@ export default function App() {
 
   const lastSeqRef = useRef(0);
   const tabRefs = useRef({});
+  const activeMatchId = route.matchId;
 
   useEffect(() => {
-    if (!loading) {
+    const onPopState = () => {
+      setRoute(parseRoute(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigate = useCallback((path) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setRoute(parseRoute(path));
+    if (typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
+
+  useEffect(() => {
+    const busy = route.view === "home" ? homeLoading : loading;
+    if (!busy) {
       setSlowWakeup(false);
       return undefined;
     }
@@ -126,7 +161,7 @@ export default function App() {
       setSlowWakeup(true);
     }, SLOW_WAKEUP_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [loading]);
+  }, [loading, homeLoading, route.view]);
 
   const handleSessionExpired = useCallback(() => {
     clearSession();
@@ -137,11 +172,43 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
+  const loadHomeMatches = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setHomeLoading(true);
+      setHomeError("");
+    }
+    try {
+      const data = await fetchMatches();
+      setHomeMatches(data.matches || []);
+      setHomeError("");
+    } catch (err) {
+      if (!silent) {
+        setHomeError(err.message || "Could not load matches");
+      }
+    } finally {
+      if (!silent) {
+        setHomeLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (route.view !== "home") {
+      return undefined;
+    }
+    loadHomeMatches();
+    const timer = setInterval(() => {
+      loadHomeMatches({ silent: true });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [route.view, loadHomeMatches]);
+
   const loadBallsOnly = useCallback(async () => {
+    if (!activeMatchId) return;
     setBallsLoading(true);
     setBallsError("");
     try {
-      const ballsData = await fetchBalls(MATCH_ID, 0);
+      const ballsData = await fetchBalls(activeMatchId, 0);
       const orderedBalls = [...(ballsData.balls || [])].sort((a, b) => b.seq - a.seq);
       if ((orderedBalls[0]?.seq ?? 0) > (lastSeqRef.current ?? 0)) {
         lastSeqRef.current = orderedBalls[0].seq;
@@ -152,49 +219,58 @@ export default function App() {
     } finally {
       setBallsLoading(false);
     }
-  }, []);
+  }, [activeMatchId]);
 
   const loadLeaderboardOnly = useCallback(async () => {
+    if (!activeMatchId) return;
     setLeaderboardLoading(true);
     setLeaderboardError("");
     try {
-      const lbData = await fetchLeaderboard(MATCH_ID);
+      const lbData = await fetchLeaderboard(activeMatchId);
       setLeaderboard(lbData.leaderboard || []);
     } catch (err) {
       setLeaderboardError(err.message || "Could not load leaderboard");
     } finally {
       setLeaderboardLoading(false);
     }
-  }, []);
+  }, [activeMatchId]);
 
   const loadChatOnly = useCallback(async () => {
+    if (!activeMatchId) return;
     setChatLoading(true);
     setChatFetchError("");
     try {
-      const chatData = await fetchChatMessages(MATCH_ID);
+      const chatData = await fetchChatMessages(activeMatchId);
       setChatMessages((chatData.messages || []).slice(-100));
     } catch (err) {
       setChatFetchError(err.message || "Could not load fan chat");
     } finally {
       setChatLoading(false);
     }
-  }, []);
+  }, [activeMatchId]);
 
-  const loadInitialData = useCallback(async () => {
+  const loadInitialMatch = useCallback(async () => {
+    if (!activeMatchId) return;
     setLoading(true);
     setLoadError("");
     setBallsError("");
     setLeaderboardError("");
     setChatFetchError("");
+    setAskAnswer("");
+    setAskError("");
+    setPredictionError("");
+    setSimulateError("");
+    setChatError("");
+    setActiveTab("live");
     setBallsLoading(true);
     setLeaderboardLoading(true);
     setChatLoading(true);
 
     try {
       const matchesPromise = fetchMatches();
-      const ballsPromise = fetchBalls(MATCH_ID, 0).catch((err) => ({ __err: err }));
-      const lbPromise = fetchLeaderboard(MATCH_ID).catch((err) => ({ __err: err }));
-      const chatPromise = fetchChatMessages(MATCH_ID).catch((err) => ({ __err: err }));
+      const ballsPromise = fetchBalls(activeMatchId, 0).catch((err) => ({ __err: err }));
+      const lbPromise = fetchLeaderboard(activeMatchId).catch((err) => ({ __err: err }));
+      const chatPromise = fetchChatMessages(activeMatchId).catch((err) => ({ __err: err }));
 
       const [matchesData, ballsRes, lbRes, chatRes] = await Promise.all([
         matchesPromise,
@@ -203,10 +279,8 @@ export default function App() {
         chatPromise,
       ]);
 
-      const demoMatch =
-        matchesData.matches?.find((m) => m.id === MATCH_ID) ||
-        matchesData.matches?.[0] ||
-        null;
+      const selectedMatch =
+        matchesData.matches?.find((m) => m.id === activeMatchId) || null;
 
       const rawBalls = ballsRes?.__err ? [] : ballsRes.balls || [];
       const orderedBalls = [...rawBalls].sort((a, b) => b.seq - a.seq);
@@ -226,10 +300,10 @@ export default function App() {
       }
 
       lastSeqRef.current = Math.max(
-        demoMatch?.lastSeq ?? 0,
+        selectedMatch?.lastSeq ?? 0,
         orderedBalls[0]?.seq ?? 0
       );
-      dispatchMatch({ type: "INIT_MATCH", match: demoMatch, balls: orderedBalls });
+      dispatchMatch({ type: "INIT_MATCH", match: selectedMatch, balls: orderedBalls });
     } catch (err) {
       setLoadError(err.message || "Could not load live match data");
     } finally {
@@ -238,11 +312,13 @@ export default function App() {
       setLeaderboardLoading(false);
       setChatLoading(false);
     }
-  }, []);
+  }, [activeMatchId]);
 
   useEffect(() => {
-    loadInitialData();
-  }, [loadInitialData]);
+    if (route.view === "match" && activeMatchId) {
+      loadInitialMatch();
+    }
+  }, [route.view, activeMatchId, loadInitialMatch]);
 
   const handleBall = useCallback((ball) => {
     if (typeof ball?.seq === "number" && ball.seq > (lastSeqRef.current ?? 0)) {
@@ -306,8 +382,12 @@ export default function App() {
   }, []);
 
   const handleReconnect = useCallback(() => {
+    if (route.view === "home") {
+      loadHomeMatches();
+      return;
+    }
     if (loadError) {
-      loadInitialData();
+      loadInitialMatch();
       return;
     }
     loadLeaderboardOnly();
@@ -318,18 +398,22 @@ export default function App() {
       loadChatOnly();
     }
   }, [
+    route.view,
     loadError,
     ballsError,
     chatFetchError,
-    loadInitialData,
+    loadHomeMatches,
+    loadInitialMatch,
     loadLeaderboardOnly,
     loadBallsOnly,
     loadChatOnly,
   ]);
 
+  const isLiveMatch = Boolean(match && match.status === "live");
+
   const wsStatus = useMatchSocket({
-    matchId: MATCH_ID,
-    enabled: !loading && !loadError && Boolean(match),
+    matchId: activeMatchId || "demo",
+    enabled: route.view === "match" && !loading && !loadError && isLiveMatch,
     lastSeqRef,
     onBall: handleBall,
     onLeaderboard: useCallback((nextLeaderboard) => {
@@ -341,7 +425,13 @@ export default function App() {
     onReconnect: handleReconnect,
   });
 
-  const openTarget = useMemo(() => getOpenTarget(match), [match]);
+  const openTarget = useMemo(() => {
+    if (!match || match.status === "completed") {
+      return null;
+    }
+    return getOpenTarget(match);
+  }, [match]);
+
   const scorecardData = useMemo(
     () => buildScorecardFromBalls(inningsBalls, match),
     [inningsBalls, match]
@@ -375,6 +465,7 @@ export default function App() {
   }
 
   async function handlePredict(target, bucket) {
+    if (!activeMatchId) return;
     if (!token) {
       setAuthMode("login");
       setAuthModalOpen(true);
@@ -385,7 +476,7 @@ export default function App() {
     setPredictionError("");
     try {
       const res = await placePrediction(
-        MATCH_ID,
+        activeMatchId,
         { innings: target.innings, over: target.over, bucket },
         token,
         handleSessionExpired
@@ -405,13 +496,13 @@ export default function App() {
   }
 
   async function handleSimulate() {
-    if (!token) {
+    if (!token || !activeMatchId) {
       return;
     }
     setSimulating(true);
     setSimulateError("");
     try {
-      const res = await simulateBall(MATCH_ID, token, handleSessionExpired);
+      const res = await simulateBall(activeMatchId, token, handleSessionExpired);
       if (res?.ball) {
         handleBall(res.ball);
       }
@@ -423,6 +514,7 @@ export default function App() {
   }
 
   async function handleSendChat(text) {
+    if (!activeMatchId) return false;
     if (!token || !user) {
       setAuthMode("login");
       setAuthModalOpen(true);
@@ -433,7 +525,7 @@ export default function App() {
     const optimistic = {
       type: "chat",
       id: tempId,
-      matchId: MATCH_ID,
+      matchId: activeMatchId,
       userId: user.id,
       name: user.name,
       text,
@@ -446,7 +538,7 @@ export default function App() {
 
     try {
       const res = await postChatMessage(
-        MATCH_ID,
+        activeMatchId,
         { text },
         token,
         handleSessionExpired
@@ -474,11 +566,12 @@ export default function App() {
   }
 
   async function handleAskMatch(question) {
+    if (!activeMatchId) return;
     setAskingMatch(true);
     setAskError("");
     try {
       const res = await askMatch(
-        MATCH_ID,
+        activeMatchId,
         { question },
         token,
         token ? handleSessionExpired : null
@@ -512,8 +605,10 @@ export default function App() {
     }
   }
 
-  const statusLabel =
-    wsStatus === "offline"
+  const isCompletedMatch = match?.status === "completed";
+  const statusLabel = isCompletedMatch
+    ? "COMPLETED"
+    : wsStatus === "offline"
       ? "OFFLINE"
       : wsStatus === "live"
         ? "LIVE"
@@ -539,29 +634,38 @@ export default function App() {
       <header className="sticky top-0 z-30 bg-[#0b1630] text-white shadow-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <BrandMark />
-            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate("/")}
+              className="flex items-center gap-2.5 rounded-lg text-left"
+              aria-label="Go to Match Centre home"
+            >
+              <BrandMark />
               <span className="text-base font-extrabold tracking-tight text-white">
                 krikbuzz
               </span>
-              <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider ${
-                  wsStatus === "live"
-                    ? "bg-[#a3e635] text-[#0b1630]"
+            </button>
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider ${
+                route.view === "match" && isLiveMatch && wsStatus === "live"
+                  ? "bg-[#a3e635] text-[#0b1630]"
+                  : route.view === "match" && isLiveMatch && wsStatus === "offline"
+                    ? "bg-rose-200 text-rose-950"
+                    : route.view === "match" && isLiveMatch && wsStatus === "reconnecting"
+                      ? "bg-amber-300 text-[#0b1630]"
+                      : "bg-slate-700 text-slate-100"
+              }`}
+            >
+              {route.view === "home"
+                ? "CENTRE"
+                : isCompletedMatch
+                  ? "RESULT"
+                  : wsStatus === "live"
+                    ? "LIVE"
                     : wsStatus === "offline"
-                      ? "bg-rose-200 text-rose-950"
-                      : wsStatus === "reconnecting"
-                        ? "bg-amber-300 text-[#0b1630]"
-                        : "bg-slate-700 text-slate-100"
-                }`}
-              >
-                {wsStatus === "live"
-                  ? "LIVE"
-                  : wsStatus === "offline"
-                    ? "OFFLINE"
-                    : "MATCH"}
-              </span>
-            </div>
+                      ? "OFFLINE"
+                      : "MATCH"}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -630,283 +734,358 @@ export default function App() {
           </div>
         )}
 
-        {wsStatus === "offline" && !loading && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mb-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900"
-          >
-            You are offline. Waiting for internet connection to resume live updates…
-          </div>
-        )}
+        {route.view === "home" ? (
+          <HomePage
+            matches={homeMatches}
+            loading={homeLoading}
+            slowWakeup={slowWakeup}
+            error={homeError}
+            onRetry={() => loadHomeMatches()}
+            onOpenMatch={(id) => navigate(`/matches/${encodeURIComponent(id)}`)}
+          />
+        ) : (
+          <>
+            <div className="mb-3">
+              <button
+                type="button"
+                onClick={() => navigate("/")}
+                className="inline-flex items-center gap-1 rounded-lg px-1 py-0.5 text-xs font-semibold text-blue-700 hover:underline"
+              >
+                ← All matches
+              </button>
+            </div>
 
-        {wsStatus === "reconnecting" && !loading && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950"
-          >
-            Connection lost. Reconnecting from ball #{lastSeqRef.current}…
-          </div>
-        )}
-
-        {loading ? (
-          <div
-            className="space-y-4"
-            aria-busy="true"
-            aria-label="Loading match"
-          >
-            {slowWakeup && (
+            {isLiveMatch && wsStatus === "offline" && !loading && (
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900"
+                className="mb-4 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-900"
               >
-                Waking up the live server — free hosting can take 20–40 seconds on the first visit.
+                You are offline. Waiting for internet connection to resume live updates…
               </div>
             )}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
-              <div className="space-y-4">
-                <div className="h-56 animate-pulse rounded-2xl bg-slate-200" />
-                <div className="h-72 animate-pulse rounded-2xl bg-white" />
-              </div>
-              <div className="h-48 animate-pulse rounded-2xl bg-white" />
-            </div>
-          </div>
-        ) : loadError ? (
-          <div
-            role="alert"
-            className="rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm"
-          >
-            <p className="text-sm font-semibold text-rose-700">{loadError}</p>
-            <p className="mt-1 text-xs text-slate-600">
-              If this is your first load, the server may still be waking up.
-            </p>
-            <button
-              type="button"
-              onClick={loadInitialData}
-              className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              Retry
-            </button>
-          </div>
-        ) : !match ? (
-          <div
-            role="status"
-            className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm"
-          >
-            <h1 className="text-lg font-bold text-slate-900">No live match available</h1>
-            <p className="mt-1 text-xs text-slate-600">
-              Waiting for a match to start. Try checking again.
-            </p>
-            <button
-              type="button"
-              onClick={loadInitialData}
-              className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
-                  {match.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
-                </h1>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  {match.format || "T20"} • Match #{match.matchNumber} • Simulated live
-                </p>
-              </div>
 
-              <p
+            {isLiveMatch && wsStatus === "reconnecting" && !loading && (
+              <div
+                role="status"
                 aria-live="polite"
-                aria-label="Connection status"
-                className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-700 uppercase"
+                className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950"
               >
-                <span
-                  aria-hidden="true"
-                  className={`inline-block h-2 w-2 rounded-full ${
-                    wsStatus === "live"
-                      ? "bg-emerald-600"
-                      : wsStatus === "offline"
-                        ? "bg-rose-600"
-                        : wsStatus === "reconnecting"
-                          ? "bg-amber-500 animate-pulse"
-                          : "bg-slate-500"
-                  }`}
-                />
-                {statusLabel}
-              </p>
-            </div>
+                Connection lost. Reconnecting from ball #{lastSeqRef.current}…
+              </div>
+            )}
 
-            <nav
-              aria-label="Quick section links"
-              className="mb-4 flex flex-wrap gap-1.5 lg:hidden"
-            >
-              {[
-                { href: "#scoreboard", label: "Scoreboard" },
-                { href: "#match-details", label: "Commentary" },
-                { href: "#predict-panel", label: "Predict" },
-                { href: "#ask-panel", label: "Ask" },
-                { href: "#chat-panel", label: "Chat" },
-              ].map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
-                >
-                  {link.label}
-                </a>
-              ))}
-            </nav>
-
-            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
-              <div className="min-w-0 space-y-5 lg:col-start-1">
-                <ScoreboardCard
-                  match={match}
-                  inningsBalls={inningsBalls}
-                  scorecardData={scorecardData}
-                  user={user}
-                  onSimulate={handleSimulate}
-                  simulating={simulating}
-                  simulateError={simulateError}
-                />
-
-                <section
-                  id="match-details"
-                  aria-label="Match details"
-                  className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm"
-                >
-                  <h2 className="sr-only">Match details</h2>
-
+            {loading ? (
+              <div
+                className="space-y-4"
+                aria-busy="true"
+                aria-label="Loading match"
+              >
+                {slowWakeup && (
                   <div
-                    role="tablist"
-                    aria-label="Match views"
-                    onKeyDown={handleTabKeyDown}
-                    className="flex border-b border-slate-200 px-4 sm:px-5"
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900"
                   >
-                    {[
-                      { id: "commentary", label: "Commentary" },
-                      { id: "scorecard", label: "Scorecard" },
-                      {
-                        id: "leaderboard",
-                        label: `Leaderboard (${leaderboard.length})`,
-                      },
-                    ].map((tab) => {
-                      const selected = activeTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          ref={(el) => {
-                            tabRefs.current[tab.id] = el;
-                          }}
-                          id={`tab-${tab.id}`}
-                          role="tab"
-                          type="button"
-                          tabIndex={selected ? 0 : -1}
-                          aria-selected={selected}
-                          aria-controls={`panel-${tab.id}`}
-                          onClick={() => setActiveTab(tab.id)}
-                          className={`-mb-px border-b-2 px-3 py-3 text-xs font-semibold transition sm:px-4 sm:text-sm ${
-                            selected
-                              ? "border-blue-600 text-blue-700"
-                              : "border-transparent text-slate-600 hover:text-slate-900"
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
+                    Waking up the live server — free hosting can take 20–40 seconds on the first visit.
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
+                  <div className="space-y-4">
+                    <div className="h-56 animate-pulse rounded-2xl bg-slate-200" />
+                    <div className="h-72 animate-pulse rounded-2xl bg-white" />
+                  </div>
+                  <div className="h-48 animate-pulse rounded-2xl bg-white" />
+                </div>
+              </div>
+            ) : loadError ? (
+              <div
+                role="alert"
+                className="rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm"
+              >
+                <p className="text-sm font-semibold text-rose-700">{loadError}</p>
+                <p className="mt-1 text-xs text-slate-600">
+                  If this is your first load, the server may still be waking up.
+                </p>
+                <button
+                  type="button"
+                  onClick={loadInitialMatch}
+                  className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : !match ? (
+              <div
+                role="status"
+                className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm"
+              >
+                <h1 className="text-lg font-bold text-slate-900">Match not found</h1>
+                <p className="mt-1 text-xs text-slate-600">
+                  This match may have been pruned after newer matches completed.
+                </p>
+                <div className="mt-3 flex justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("/")}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    Back to Match Centre
+                  </button>
+                  <button
+                    type="button"
+                    onClick={loadInitialMatch}
+                    className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+                      {match.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
+                    </h1>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      {match.format || "T20"} • Match #{match.matchNumber} •{" "}
+                      {isCompletedMatch ? "Completed" : "Simulated live"}
+                    </p>
                   </div>
 
-                  {activeTab === "commentary" && (
-                    <div
-                      id="panel-commentary"
-                      role="tabpanel"
-                      aria-labelledby="tab-commentary"
-                    >
-                      <BallFeed
-                        balls={balls}
-                        loading={ballsLoading}
-                        error={ballsError}
-                        onRetry={loadBallsOnly}
-                      />
-                    </div>
-                  )}
+                  <p
+                    aria-live="polite"
+                    aria-label="Connection status"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-700 uppercase"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        isCompletedMatch
+                          ? "bg-slate-500"
+                          : wsStatus === "live"
+                            ? "bg-emerald-600"
+                            : wsStatus === "offline"
+                              ? "bg-rose-600"
+                              : wsStatus === "reconnecting"
+                                ? "bg-amber-500 animate-pulse"
+                                : "bg-slate-500"
+                      }`}
+                    />
+                    {statusLabel}
+                  </p>
+                </div>
 
-                  {activeTab === "scorecard" && (
-                    <div
-                      id="panel-scorecard"
-                      role="tabpanel"
-                      aria-labelledby="tab-scorecard"
+                <nav
+                  aria-label="Quick section links"
+                  className="mb-4 flex flex-wrap gap-1.5 lg:hidden"
+                >
+                  {[
+                    { href: "#scoreboard", label: "Scoreboard" },
+                    { href: "#match-details", label: "Match tabs" },
+                    { href: "#predict-panel", label: "Predict" },
+                    { href: "#ask-panel", label: "Ask" },
+                    { href: "#chat-panel", label: "Chat" },
+                  ].map((link) => (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
                     >
-                      <ScorecardPanel
-                        match={match}
-                        scorecardData={scorecardData}
-                        loading={ballsLoading}
-                        error={ballsError}
-                        onRetry={loadBallsOnly}
-                      />
-                    </div>
-                  )}
+                      {link.label}
+                    </a>
+                  ))}
+                </nav>
 
-                  {activeTab === "leaderboard" && (
-                    <div
-                      id="panel-leaderboard"
-                      role="tabpanel"
-                      aria-labelledby="tab-leaderboard"
+                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
+                  <div className="min-w-0 space-y-5 lg:col-start-1">
+                    <ScoreboardCard
+                      match={match}
+                      inningsBalls={inningsBalls}
+                      scorecardData={scorecardData}
+                      user={user}
+                      onSimulate={handleSimulate}
+                      simulating={simulating}
+                      simulateError={simulateError}
+                    />
+
+                    <section
+                      id="match-details"
+                      aria-label="Match details"
+                      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm"
                     >
-                      <LeaderboardPanel
-                        leaderboard={leaderboard}
-                        currentUserId={user?.id}
-                        loading={leaderboardLoading}
-                        error={leaderboardError}
-                        onRetry={loadLeaderboardOnly}
-                      />
-                    </div>
-                  )}
-                </section>
-              </div>
+                      <h2 className="sr-only">Match details</h2>
 
-              <aside
-                className="space-y-5 lg:col-start-2 lg:row-start-1"
-                aria-label="Match sidebar"
-              >
-                <PredictionPanel
-                  openTarget={openTarget}
-                  user={user}
-                  predictionsByKey={predictionsByKey}
-                  submittingBucket={submittingBucket}
-                  error={predictionError}
-                  onPredict={handlePredict}
-                  onOpenAuth={() => {
-                    setAuthMode("login");
-                    setAuthModalOpen(true);
-                  }}
-                />
-                <AskPanel
-                  asking={askingMatch}
-                  answer={askAnswer}
-                  error={askError}
-                  onAsk={handleAskMatch}
-                />
-                <ChatPanel
-                  messages={chatMessages}
-                  user={user}
-                  currentUserId={user?.id}
-                  loading={chatLoading}
-                  fetchError={chatFetchError}
-                  onRetry={loadChatOnly}
-                  error={chatError}
-                  onSend={handleSendChat}
-                  onOpenAuth={() => {
-                    setAuthMode("login");
-                    setAuthModalOpen(true);
-                  }}
-                />
-              </aside>
-            </div>
+                      <div
+                        role="tablist"
+                        aria-label="Match views"
+                        onKeyDown={handleTabKeyDown}
+                        className="flex flex-wrap border-b border-slate-200 px-3 sm:px-5"
+                      >
+                        {[
+                          { id: "live", label: "Live" },
+                          { id: "scorecard", label: "Scorecard" },
+                          { id: "commentary", label: "Commentary" },
+                          { id: "playing-xi", label: "Playing XI" },
+                        ].map((tab) => {
+                          const selected = activeTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              ref={(el) => {
+                                tabRefs.current[tab.id] = el;
+                              }}
+                              id={`tab-${tab.id}`}
+                              role="tab"
+                              type="button"
+                              tabIndex={selected ? 0 : -1}
+                              aria-selected={selected}
+                              aria-controls={`panel-${tab.id}`}
+                              onClick={() => setActiveTab(tab.id)}
+                              className={`-mb-px border-b-2 px-3 py-3 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+                                selected
+                                  ? "border-blue-600 text-blue-700"
+                                  : "border-transparent text-slate-600 hover:text-slate-900"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {activeTab === "live" && (
+                        <div
+                          id="panel-live"
+                          role="tabpanel"
+                          aria-labelledby="tab-live"
+                          className="divide-y divide-slate-200"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 sm:px-5">
+                              <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                                Recent deliveries
+                              </h3>
+                              {balls.length > 8 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("commentary")}
+                                  className="text-xs font-semibold text-blue-700 hover:underline"
+                                >
+                                  Full commentary ({balls.length}) →
+                                </button>
+                              )}
+                            </div>
+                            <BallFeed
+                              balls={balls.slice(0, 8)}
+                              loading={ballsLoading}
+                              error={ballsError}
+                              onRetry={loadBallsOnly}
+                            />
+                          </div>
+
+                          <div>
+                            <div className="border-b border-slate-100 px-4 py-2.5 sm:px-5">
+                              <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                                Prediction Leaderboard ({leaderboard.length})
+                              </h3>
+                            </div>
+                            <LeaderboardPanel
+                              leaderboard={leaderboard}
+                              currentUserId={user?.id}
+                              loading={leaderboardLoading}
+                              error={leaderboardError}
+                              onRetry={loadLeaderboardOnly}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {activeTab === "scorecard" && (
+                        <div
+                          id="panel-scorecard"
+                          role="tabpanel"
+                          aria-labelledby="tab-scorecard"
+                        >
+                          <ScorecardPanel
+                            match={match}
+                            scorecardData={scorecardData}
+                            loading={ballsLoading}
+                            error={ballsError}
+                            onRetry={loadBallsOnly}
+                          />
+                        </div>
+                      )}
+
+                      {activeTab === "commentary" && (
+                        <div
+                          id="panel-commentary"
+                          role="tabpanel"
+                          aria-labelledby="tab-commentary"
+                        >
+                          <BallFeed
+                            balls={balls}
+                            loading={ballsLoading}
+                            error={ballsError}
+                            onRetry={loadBallsOnly}
+                          />
+                        </div>
+                      )}
+
+                      {activeTab === "playing-xi" && (
+                        <div
+                          id="panel-playing-xi"
+                          role="tabpanel"
+                          aria-labelledby="tab-playing-xi"
+                        >
+                          <PlayingXiPanel match={match} />
+                        </div>
+                      )}
+                    </section>
+                  </div>
+
+                  <aside
+                    className="space-y-5 lg:col-start-2 lg:row-start-1"
+                    aria-label="Match sidebar"
+                  >
+                    <PredictionPanel
+                      matchStatus={match.status}
+                      openTarget={openTarget}
+                      user={user}
+                      predictionsByKey={predictionsByKey}
+                      submittingBucket={submittingBucket}
+                      error={predictionError}
+                      onPredict={handlePredict}
+                      onOpenAuth={() => {
+                        setAuthMode("login");
+                        setAuthModalOpen(true);
+                      }}
+                    />
+                    <AskPanel
+                      asking={askingMatch}
+                      answer={askAnswer}
+                      error={askError}
+                      onAsk={handleAskMatch}
+                    />
+                    <ChatPanel
+                      messages={chatMessages}
+                      user={user}
+                      currentUserId={user?.id}
+                      loading={chatLoading}
+                      fetchError={chatFetchError}
+                      onRetry={loadChatOnly}
+                      error={chatError}
+                      onSend={handleSendChat}
+                      onOpenAuth={() => {
+                        setAuthMode("login");
+                        setAuthModalOpen(true);
+                      }}
+                    />
+                  </aside>
+                </div>
+              </>
+            )}
           </>
         )}
       </main>

@@ -54,8 +54,18 @@ export class PredictionService extends EventEmitter {
   }
 
   async placePrediction({ userId, matchId, innings, over, bucket }) {
-    if (!this._simulator || !this._simulator.hasMatch(matchId)) {
+    const ref = this._simulator?.parseMatchRef
+      ? this._simulator.parseMatchRef(matchId)
+      : this._simulator?.hasMatch(matchId)
+        ? { isLive: true, matchId }
+        : null;
+
+    if (!ref) {
       throw new AppError(404, "Match not found");
+    }
+
+    if (!ref.isLive) {
+      throw new AppError(409, "Completed matches do not accept predictions");
     }
 
     // Serialize with the simulator's ball queue so a ball and a prediction
@@ -317,16 +327,27 @@ export class PredictionService extends EventEmitter {
   }
 
   async getLeaderboard(matchId) {
-    if (!this._simulator || !this._simulator.hasMatch(matchId)) {
+    const ref = this._simulator?.parseMatchRef
+      ? this._simulator.parseMatchRef(matchId)
+      : this._simulator?.hasMatch(matchId)
+        ? { isLive: true, matchId }
+        : null;
+
+    if (!ref) {
       return null;
+    }
+
+    const matchStage = {
+      matchId: ref.matchId,
+      status: { $in: ["scored", "void"] },
+    };
+    if (!ref.isLive && ref.matchNumber) {
+      matchStage.matchNumber = ref.matchNumber;
     }
 
     const rows = await this._predictionModel.aggregate([
       {
-        $match: {
-          matchId,
-          status: { $in: ["scored", "void"] },
-        },
+        $match: matchStage,
       },
       {
         $group: {

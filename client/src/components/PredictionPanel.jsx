@@ -7,6 +7,7 @@ const BUCKETS = [
 ];
 
 export function PredictionPanel({
+  matchStatus = "live",
   openTarget,
   user,
   predictionsByKey,
@@ -16,6 +17,35 @@ export function PredictionPanel({
   onOpenAuth,
 }) {
   const clickLockRef = useRef(false);
+  const isCompleted = matchStatus === "completed";
+
+  if (isCompleted) {
+    return (
+      <section
+        id="predict-panel"
+        aria-label="Over predictions"
+        className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700"
+            >
+              ◎
+            </span>
+            <h2 className="text-sm font-bold text-slate-900">Predict the over</h2>
+          </div>
+          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+            Closed
+          </span>
+        </div>
+        <p className="mt-2 text-xs text-slate-600">
+          Match completed — predictions are closed and no longer accepted.
+        </p>
+      </section>
+    );
+  }
 
   if (!openTarget) {
     return null;

@@ -72,6 +72,14 @@ export function createMatchesRouter(
       throw new AppError(404, "Match not found");
     }
 
+    const ref =
+      typeof simulator.parseMatchRef === "function"
+        ? simulator.parseMatchRef(req.params.id)
+        : { isLive: true };
+    if (ref && !ref.isLive) {
+      throw new AppError(409, "Completed match cannot be simulated");
+    }
+
     const result = await simulator.simulateNextBall();
     return res.status(200).json(result);
   });

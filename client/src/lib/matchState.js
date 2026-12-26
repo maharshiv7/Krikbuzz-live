@@ -1,3 +1,5 @@
+import { computeWinProbabilityFromMatch } from "./winProbability.js";
+
 const BALLS_PER_OVER = 6;
 const MAX_OVERS = 20;
 const BUCKETS = ["0-5", "6-10", "11+"];
@@ -71,6 +73,13 @@ export function matchReducer(state, action) {
       nextMatch = res.match;
       nextBalls = res.balls;
       nextInningsBalls = res.inningsBalls;
+    }
+
+    if (nextMatch && !nextMatch.winProbability) {
+      nextMatch = {
+        ...nextMatch,
+        winProbability: computeWinProbabilityFromMatch(nextMatch),
+      };
     }
 
     return {
@@ -187,7 +196,7 @@ export function applyBallToMatch(
   ball,
   currentInningsBalls = []
 ) {
-  if (!match || !ball || typeof ball.seq !== "number") {
+  if (!match || match.status === "completed" || !ball || typeof ball.seq !== "number") {
     return {
       match,
       balls: currentBalls,
@@ -218,6 +227,7 @@ export function applyBallToMatch(
   let legalBalls = isNewInningsOrMatch ? 0 : match.scorecard?.legalBalls ?? 0;
 
   let target = match.target ?? null;
+  let firstInningsScore = match.firstInningsScore ?? null;
   if (isNewInningsOrMatch) {
     if (
       ball.innings === 2 &&
@@ -225,8 +235,13 @@ export function applyBallToMatch(
       match.innings === 1
     ) {
       target = (match.scorecard?.runs ?? 0) + 1;
+      firstInningsScore = {
+        team: match.battingTeam,
+        ...(match.scorecard || {}),
+      };
     } else if (ball.innings === 1) {
       target = null;
+      firstInningsScore = null;
     }
   }
 
@@ -242,7 +257,7 @@ export function applyBallToMatch(
     ? getTeamsForInnings(match.teams, ball.matchNumber, ball.innings)
     : { battingTeam: match.battingTeam, bowlingTeam: match.bowlingTeam };
 
-  const updatedMatch = {
+  const draftMatch = {
     ...match,
     matchNumber: ball.matchNumber,
     innings: ball.innings,
@@ -252,6 +267,7 @@ export function applyBallToMatch(
     nonStriker: ball.nonStriker,
     bowler: ball.bowler,
     target,
+    firstInningsScore,
     lastSeq: ball.seq,
     lastBall: ball,
     scorecard: {
@@ -262,6 +278,11 @@ export function applyBallToMatch(
       runRate: computeRunRate(runs, legalBalls),
       target,
     },
+  };
+
+  const updatedMatch = {
+    ...draftMatch,
+    winProbability: computeWinProbabilityFromMatch(draftMatch),
   };
 
   const nextBalls = [ball, ...currentBalls]

@@ -6,6 +6,7 @@ import { AskRateLimit } from "../src/models/AskRateLimit.js";
 import { Ball } from "../src/models/Ball.js";
 import { ChatMessage } from "../src/models/ChatMessage.js";
 import { ChatRateLimit } from "../src/models/ChatRateLimit.js";
+import { Match } from "../src/models/Match.js";
 import { Prediction } from "../src/models/Prediction.js";
 import { SimulatorLock } from "../src/models/SimulatorLock.js";
 import { User } from "../src/models/User.js";
@@ -56,6 +57,7 @@ export async function connectTestDb() {
   await Promise.all([
     User.init(),
     Ball.init(),
+    Match.init(),
     SimulatorLock.init(),
     Prediction.init(),
     ChatMessage.init(),
@@ -76,6 +78,7 @@ export async function clearTestBalls() {
   if (mongoose.connection.readyState === 1) {
     await Promise.all([
       Ball.deleteMany({}),
+      Match.deleteMany({}),
       SimulatorLock.deleteMany({}),
       Prediction.deleteMany({}),
       ChatMessage.deleteMany({}),

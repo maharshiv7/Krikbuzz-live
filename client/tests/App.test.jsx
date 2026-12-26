@@ -39,8 +39,40 @@ function makeInitialMatch() {
     format: "T20",
     status: "live",
     teams: [
-      { name: "Mumbai Mavericks", shortName: "MMV" },
-      { name: "Bengaluru Blaze", shortName: "BBL" },
+      {
+        name: "Mumbai Mavericks",
+        shortName: "MMV",
+        players: [
+          "Aarav Kulkarni",
+          "Rohan Deshmukh",
+          "Kabir Nair",
+          "Siddharth Iyer",
+          "Devansh Patel",
+          "Vikram Shetty",
+          "Pranav Joshi",
+          "Kunal Rao",
+          "Harshvardhan Gill",
+          "Nikhil Menon",
+          "Arjun Bansal",
+        ],
+      },
+      {
+        name: "Bengaluru Blaze",
+        shortName: "BBL",
+        players: [
+          "Ishaan Verma",
+          "Tanmay Gowda",
+          "Raghav Kapoor",
+          "Meghraj Sinha",
+          "Yashwant Reddy",
+          "Samarth Hegde",
+          "Adwait Sharma",
+          "Chirag Bhat",
+          "Omkar Kulkarni",
+          "Varun Chatterjee",
+          "Reyansh Das",
+        ],
+      },
     ],
     matchNumber: 1,
     innings: 1,
@@ -111,6 +143,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
   beforeEach(() => {
     MockWebSocket.instances = [];
     localStorage.clear();
+    window.history.replaceState(null, "", "/matches/demo");
     vi.stubGlobal("WebSocket", MockWebSocket);
     vi.stubGlobal(
       "fetch",
@@ -747,7 +780,6 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    fireEvent.click(screen.getByRole("tab", { name: /Leaderboard/i }));
     expect(screen.getByText("Virat Fan")).toBeInTheDocument();
 
     vi.useRealTimers();
@@ -768,14 +800,14 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     });
 
     // Roving tablist keyboard navigation moves focus cleanly.
-    const commTab = screen.getByRole("tab", { name: "Commentary" });
+    const liveTab = screen.getByRole("tab", { name: "Live" });
     const scoreTab = screen.getByRole("tab", { name: "Scorecard" });
-    commTab.focus();
-    fireEvent.keyDown(commTab, { key: "ArrowRight" });
+    liveTab.focus();
+    fireEvent.keyDown(liveTab, { key: "ArrowRight" });
     expect(document.activeElement).toBe(scoreTab);
     expect(scoreTab).toHaveAttribute("aria-selected", "true");
     expect(scoreTab).toHaveAttribute("tabindex", "0");
-    expect(commTab).toHaveAttribute("tabindex", "-1");
+    expect(liveTab).toHaveAttribute("tabindex", "-1");
 
     // Polite announcer speaks boundaries/wickets without announcing single runs.
     const announcer = document.querySelector('[aria-live="polite"][aria-atomic="true"].sr-only');
@@ -1026,5 +1058,111 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
 
     expect(document.activeElement).toBe(chatInput);
     expect(chatInput.value).toBe("Typing mid-over...");
+  });
+
+  it("renders Match Centre home cards, supports tap + Back + refresh, Playing XI tab, Win probability estimate, and completed match locking", async () => {
+    window.history.replaceState(null, "", "/");
+
+    const liveMatch = { ...makeInitialMatch(), matchNumber: 2 };
+    const completedMatch = {
+      ...makeInitialMatch(),
+      id: "demo-m1",
+      status: "completed",
+      matchNumber: 1,
+      innings: 2,
+      battingTeam: "Bengaluru Blaze",
+      bowlingTeam: "Mumbai Mavericks",
+      firstInningsScore: {
+        team: "Mumbai Mavericks",
+        shortName: "MMV",
+        runs: 140,
+        wickets: 6,
+        legalBalls: 120,
+        overs: "20.0",
+        runRate: 7,
+      },
+      inningsScores: [
+        { innings: 1, team: "Mumbai Mavericks", shortName: "MMV", runs: 140, wickets: 6, overs: "20.0" },
+        { innings: 2, team: "Bengaluru Blaze", shortName: "BBL", runs: 141, wickets: 4, overs: "18.2" },
+      ],
+      scorecard: { runs: 141, wickets: 4, legalBalls: 110, overs: "18.2", runRate: 7.69, target: 141 },
+      result: { winner: "Bengaluru Blaze", text: "Bengaluru Blaze won by 6 wickets" },
+      winProbability: {
+        label: "Win probability (estimate)",
+        teams: [
+          { name: "Mumbai Mavericks", shortName: "MMV", probability: 0 },
+          { name: "Bengaluru Blaze", shortName: "BBL", probability: 100 },
+        ],
+      },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (url.includes("/api/matches/demo-m1/balls")) {
+          return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
+        }
+        if (url.includes("/api/matches/demo-m1/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches/demo-m1/chat")) {
+          return { ok: true, json: async () => ({ messages: [] }) };
+        }
+        if (url.includes("/api/matches/demo/balls")) {
+          return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches/demo/chat")) {
+          return { ok: true, json: async () => ({ messages: [] }) };
+        }
+        if (url.includes("/api/matches")) {
+          return { ok: true, json: async () => ({ matches: [liveMatch, completedMatch] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+      })
+    );
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Home page shows live & completed match cards.
+    expect(screen.getByRole("heading", { name: "Match Centre" })).toBeInTheDocument();
+    expect(screen.getByText("Bengaluru Blaze won by 6 wickets")).toBeInTheDocument();
+
+    // Tap completed match card -> opens /matches/demo-m1.
+    const openBtns = screen.getAllByRole("button", { name: /Open match/i });
+    await act(async () => {
+      fireEvent.click(openBtns[1]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(window.location.pathname).toBe("/matches/demo-m1");
+    expect(screen.getByText(/Result: Bengaluru Blaze won by 6 wickets/i)).toBeInTheDocument();
+    expect(screen.getByText(/Win probability \(estimate\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/predictions are closed/i)).toBeInTheDocument();
+
+    // Verify all 4 match tabs exist and Playing XI shows 11 players per team.
+    expect(screen.getByRole("tab", { name: "Live" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Scorecard" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Commentary" })).toBeInTheDocument();
+    const xiTab = screen.getByRole("tab", { name: "Playing XI" });
+    fireEvent.click(xiTab);
+    const xiPanel = screen.getByRole("tabpanel", { name: "Playing XI" });
+    expect(within(xiPanel).getAllByRole("listitem")).toHaveLength(22);
+
+    // Browser Back returns to Home page.
+    await act(async () => {
+      window.history.pushState({}, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("heading", { name: "Match Centre" })).toBeInTheDocument();
   });
 });

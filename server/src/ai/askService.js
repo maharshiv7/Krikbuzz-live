@@ -674,7 +674,13 @@ export class AskService {
   }
 
   async ask({ matchId, question, userId = null, ip = null }) {
-    if (!this._simulator || !this._simulator.hasMatch(matchId)) {
+    const ref = this._simulator?.parseMatchRef
+      ? this._simulator.parseMatchRef(matchId)
+      : this._simulator?.hasMatch(matchId)
+        ? { isLive: true, matchId }
+        : null;
+
+    if (!ref) {
       throw new AppError(404, "Match not found");
     }
 
@@ -685,13 +691,14 @@ export class AskService {
       return { answer: REFUSAL_MESSAGE };
     }
 
-    const summary =
-      typeof this._simulator.listMatchesFresh === "function"
+    const summary = ref.isLive
+      ? typeof this._simulator.listMatchesFresh === "function"
         ? (await this._simulator.listMatchesFresh())[0]
-        : this._simulator.getMatchSummary();
+        : this._simulator.getMatchSummary()
+      : ref.summary;
 
-    const matchNumber = summary?.matchNumber ?? 1;
-    const currentInnings = summary?.innings ?? 1;
+    const matchNumber = ref.isLive ? summary?.matchNumber ?? 1 : ref.matchNumber;
+    const currentInnings = ref.isLive ? summary?.innings ?? 1 : summary?.innings ?? 2;
     const targetInnings =
       plan.innings && (plan.innings === 1 || (plan.innings === 2 && currentInnings === 2))
         ? plan.innings
@@ -704,7 +711,7 @@ export class AskService {
     }
 
     const matchBalls = await this._ballModel
-      .find({ matchId, matchNumber })
+      .find({ matchId: ref.matchId, matchNumber })
       .sort({ seq: 1 })
       .lean();
 
