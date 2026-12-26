@@ -1,7 +1,15 @@
 import { useState } from "react";
+import { ManhattanChart } from "./ManhattanChart.jsx";
 
 function InningsScorecardSection({ match, entry }) {
-  const { inningsNumber, battingTeam, bowlingTeam, scorecardData, isCurrent } = entry;
+  const {
+    inningsNumber,
+    battingTeam,
+    bowlingTeam,
+    scorecardData,
+    inningsBalls,
+    isCurrent,
+  } = entry;
   const { batters, bowlers, extras, totalRuns, totalWickets, overs, runRate } =
     scorecardData;
 
@@ -92,6 +100,15 @@ function InningsScorecardSection({ match, entry }) {
                             <span className="sr-only"> (on strike)</span>
                           </>
                         )}
+                        {batter.runs >= 100 ? (
+                          <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            100
+                          </span>
+                        ) : batter.runs >= 50 ? (
+                          <span className="ml-1.5 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                            50
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-[11px] text-slate-600">{batter.dismissal}</p>
                     </td>
@@ -195,6 +212,13 @@ function InningsScorecardSection({ match, entry }) {
           </table>
         </div>
       </div>
+
+      {Array.isArray(inningsBalls) && inningsBalls.length > 0 && (
+        <ManhattanChart
+          inningsBalls={inningsBalls}
+          inningsNumber={inningsNumber}
+        />
+      )}
     </div>
   );
 }

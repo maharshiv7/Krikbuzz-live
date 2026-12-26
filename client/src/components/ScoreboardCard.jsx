@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { MAX_INNINGS_LEGAL_BALLS, getCurrentOverSummary } from "../lib/matchState.js";
+import {
+  MAX_INNINGS_LEGAL_BALLS,
+  computePartnership,
+  getCurrentOverSummary,
+} from "../lib/matchState.js";
 import { formatSavedTime } from "../lib/offlineCache.js";
 import { getTeamTheme } from "../lib/teamTheme.js";
 import { computeWinProbabilityFromMatch } from "../lib/winProbability.js";
@@ -173,6 +177,7 @@ export function ScoreboardCard({
   const isCompleted = match.status === "completed";
   const isAdmin = user?.role === "admin";
   const currentOver = getCurrentOverSummary(inningsBalls, match);
+  const partnership = computePartnership(inningsBalls, match);
   const legalInCurrentOver = currentOver.balls.filter((b) => b.isLegal).length;
   const remainingGhostBalls = Math.max(0, 6 - legalInCurrentOver);
   const winProbability = match.winProbability || computeWinProbabilityFromMatch(match);
@@ -277,6 +282,12 @@ export function ScoreboardCard({
               {Number(scorecard.runRate || 0).toFixed(2)}
             </strong>
           </span>
+          {(partnership.balls > 0 || partnership.runs > 0) && (
+            <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-medium text-blue-50 tabular-nums ring-1 ring-white/10">
+              P&apos;ship <strong className="text-white">{partnership.runs}</strong>
+              <span className="text-blue-200">({partnership.balls})</span>
+            </span>
+          )}
           {isCompleted && match.firstInningsScore ? (
             <span className="text-blue-100 tabular-nums">
               {match.firstInningsScore.team}: {match.firstInningsScore.runs}/

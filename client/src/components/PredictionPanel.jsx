@@ -78,19 +78,20 @@ export function PredictionPanel({
     <section
       id="predict-panel"
       aria-label="Over predictions"
-      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
+      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-900/5"
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 border-b border-slate-200/80 bg-slate-50/90 px-4 py-3 sm:px-5">
         <span
           aria-hidden="true"
-          className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-blue-700"
+          className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100/80 text-xs font-bold text-blue-700"
         >
           ◎
         </span>
-        <h2 className="text-sm font-bold text-slate-900">Predict the over</h2>
+        <h2 className="font-display text-sm font-bold text-slate-900">Predict the over</h2>
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-700">
+      <div className="p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-700">
         <p>
           How many runs in over {openTarget.over} (Innings {openTarget.innings})?
         </p>
@@ -209,6 +210,7 @@ export function PredictionPanel({
           </ul>
         </div>
       )}
+      </div>
     </section>
   );
 }

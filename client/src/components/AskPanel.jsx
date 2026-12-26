@@ -35,19 +35,20 @@ export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
     <section
       id="ask-panel"
       aria-label="Ask the match"
-      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
+      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-900/5"
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 border-b border-slate-200/80 bg-slate-50/90 px-4 py-3 sm:px-5">
         <span
           aria-hidden="true"
-          className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 text-xs font-bold text-blue-700"
+          className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-100/80 text-xs font-bold text-blue-700"
         >
           ✦
         </span>
-        <h2 className="text-sm font-bold text-slate-900">Ask the match</h2>
+        <h2 className="font-display text-sm font-bold text-slate-900">Ask the match</h2>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-3">
+      <div className="p-4 sm:p-5">
+      <form onSubmit={handleSubmit}>
         <label htmlFor="ask-match-input" className="sr-only">
           Ask a question about the match
         </label>
@@ -120,6 +121,7 @@ export function AskPanel({ asking, answer, error, offline = false, onAsk }) {
           {answer}
         </div>
       )}
+      </div>
     </section>
   );
 }

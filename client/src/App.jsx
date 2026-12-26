@@ -159,6 +159,7 @@ export default function App() {
   const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState(false);
   const [wicketAlertsBusy, setWicketAlertsBusy] = useState(false);
   const [wicketAlertsNotice, setWicketAlertsNotice] = useState("");
+  const [showMiniScorebar, setShowMiniScorebar] = useState(false);
 
   const lastSeqRef = useRef(0);
   const matchRef = useRef(null);
@@ -187,6 +188,15 @@ export default function App() {
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowMiniScorebar(window.scrollY > 360);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   const navigate = useCallback((path) => {
@@ -754,6 +764,7 @@ export default function App() {
         inningsNumber: inn,
         battingTeam,
         bowlingTeam,
+        inningsBalls: innBalls,
         scorecardData: buildScorecardFromBalls(innBalls),
         isCurrent: inn === match.innings && match.status !== "completed",
       };
@@ -1000,7 +1011,7 @@ export default function App() {
             : "CONNECTING";
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-slate-900">
+    <div className="min-h-screen bg-gradient-to-b from-[#dbe6f5] via-[#e7eef8] to-[#dfe8f5] text-slate-900">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[#a3e635] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#0b1630]"
@@ -1261,50 +1272,93 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
-                      {match.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
-                    </h1>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      {match.format || "T20"} • Match #{match.matchNumber} •{" "}
-                      {isCompletedMatch ? "Completed" : "Simulated live"}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col items-end gap-2">
-                    <p
-                      aria-live="polite"
-                      aria-label="Connection status"
-                      className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-slate-700 uppercase"
-                    >
-                      <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
-                        {!isCompletedMatch && wsStatus === "live" && (
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                        )}
-                        <span
-                          className={`relative inline-block h-2 w-2 rounded-full ${
-                            isCompletedMatch
-                              ? "bg-slate-500"
-                              : wsStatus === "live"
-                                ? "bg-emerald-600"
-                                : wsStatus === "offline"
-                                  ? "bg-rose-600"
-                                  : wsStatus === "reconnecting"
-                                    ? "bg-amber-500 animate-pulse"
-                                    : "bg-slate-500"
-                          }`}
-                        />
+                {showMiniScorebar && (
+                  <div
+                    role="region"
+                    aria-label="Compact live score bar"
+                    data-dark-surface="true"
+                    className="sticky top-[56px] z-20 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#0b1630]/95 px-3.5 py-2 text-xs text-white shadow-md backdrop-blur-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 tabular-nums">
+                      <span className="font-bold text-[#a3e635]">
+                        {match.teams?.find((t) => t.name === match.battingTeam)?.shortName ||
+                          match.battingTeam}
                       </span>
-                      {statusLabel}
-                    </p>
-                    <WicketAlertsButton
-                      enabled={wicketAlertsEnabled}
-                      busy={wicketAlertsBusy}
-                      offline={isOffline}
-                      notice={wicketAlertsNotice}
-                      onToggle={handleToggleWicketAlerts}
-                    />
+                      <span className="font-extrabold text-white">
+                        {match.scorecard?.runs ?? 0}/{match.scorecard?.wickets ?? 0}
+                      </span>
+                      <span className="text-blue-200">
+                        ({match.scorecard?.overs ?? "0.0"} ov)
+                      </span>
+                      <span className="hidden text-blue-200 sm:inline">
+                        • CRR {Number(match.scorecard?.runRate || 0).toFixed(2)}
+                      </span>
+                      {match.target !== null && match.target !== undefined && !isCompletedMatch && (
+                        <span className="font-medium text-sky-200">
+                          • Need {Math.max(0, match.target - (match.scorecard?.runs ?? 0))}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                      className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                    >
+                      ↑ Top
+                    </button>
+                  </div>
+                )}
+
+                <div
+                  data-dark-surface="true"
+                  className="mb-4 rounded-2xl bg-gradient-to-r from-[#091532] via-[#0e2252] to-[#112d6b] px-4 py-4 text-white shadow-md ring-1 ring-white/15 sm:px-6"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h1 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                        {match.teams?.map((t) => t.name).join(" vs ") || "Live Match"}
+                      </h1>
+                      <p className="mt-0.5 text-xs text-blue-200">
+                        {match.format || "T20"} • Match #{match.matchNumber} •{" "}
+                        {isCompletedMatch ? "Completed" : "Simulated live"}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-2">
+                      <p
+                        aria-live="polite"
+                        aria-label="Connection status"
+                        className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-blue-100 uppercase"
+                      >
+                        <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
+                          {!isCompletedMatch && wsStatus === "live" && (
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          )}
+                          <span
+                            className={`relative inline-block h-2 w-2 rounded-full ${
+                              isCompletedMatch
+                                ? "bg-slate-400"
+                                : wsStatus === "live"
+                                  ? "bg-[#a3e635]"
+                                  : wsStatus === "offline"
+                                    ? "bg-rose-400"
+                                    : wsStatus === "reconnecting"
+                                      ? "bg-amber-400 animate-pulse"
+                                      : "bg-slate-400"
+                            }`}
+                          />
+                        </span>
+                        {statusLabel}
+                      </p>
+                      <WicketAlertsButton
+                        enabled={wicketAlertsEnabled}
+                        busy={wicketAlertsBusy}
+                        offline={isOffline}
+                        dark
+                        notice={wicketAlertsNotice}
+                        onToggle={handleToggleWicketAlerts}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1366,7 +1420,7 @@ export default function App() {
                     <section
                       id="match-details"
                       aria-label="Match details"
-                      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm"
+                      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-900/5"
                     >
                       <h2 className="sr-only">Match details</h2>
 
@@ -1374,7 +1428,7 @@ export default function App() {
                         role="tablist"
                         aria-label="Match views"
                         onKeyDown={handleTabKeyDown}
-                        className="flex flex-wrap border-b border-slate-200 px-3 sm:px-5"
+                        className="flex flex-wrap border-b border-slate-200/90 bg-slate-50/90 px-3 sm:px-5"
                       >
                         {[
                           { id: "live", label: "Live" },

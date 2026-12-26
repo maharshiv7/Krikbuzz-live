@@ -542,6 +542,47 @@ export function buildScorecardFromBalls(inningsBalls = [], match = null) {
   };
 }
 
+export function computePartnership(inningsBalls = [], match = null) {
+  const relevant = match
+    ? inningsBalls.filter(
+        (b) => b.matchNumber === match.matchNumber && b.innings === match.innings
+      )
+    : [...inningsBalls];
+  const ordered = [...relevant].sort((a, b) => a.seq - b.seq);
+
+  let runs = 0;
+  let balls = 0;
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    const ball = ordered[i];
+    if (ball.wicket) {
+      break;
+    }
+    runs += (ball.batterRuns || 0) + (ball.extras || 0);
+    if (ball.isLegal) {
+      balls += 1;
+    }
+  }
+
+  return { runs, balls };
+}
+
+export function buildOverByOverChartData(inningsBalls = []) {
+  const byOver = new Map();
+  for (const ball of inningsBalls) {
+    const ov = ball.over;
+    if (!ov) continue;
+    let entry = byOver.get(ov);
+    if (!entry) {
+      entry = { over: ov, runs: 0, wickets: 0, legalBalls: 0 };
+      byOver.set(ov, entry);
+    }
+    entry.runs += (ball.batterRuns || 0) + (ball.extras || 0);
+    if (ball.wicket) entry.wickets += 1;
+    if (ball.isLegal) entry.legalBalls += 1;
+  }
+  return Array.from(byOver.values()).sort((a, b) => a.over - b.over);
+}
+
 export function getOpenTarget(match) {
   if (!match) {
     return null;

@@ -97,23 +97,24 @@ export function ChatPanel({
     <section
       id="chat-panel"
       aria-label="Fan chat"
-      className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
+      className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-900/5"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/90 px-4 py-3 sm:px-5">
         <div className="flex items-center gap-2">
           <span
             aria-hidden="true"
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 text-xs font-bold text-blue-700"
+            className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-100/80 text-xs font-bold text-blue-700"
           >
             💬
           </span>
-          <h2 className="text-sm font-bold text-slate-900">Fan chat</h2>
+          <h2 className="font-display text-sm font-bold text-slate-900">Fan chat</h2>
         </div>
         <span className="text-[11px] font-medium text-slate-600 tabular-nums">
           {messages.length} {messages.length === 1 ? "msg" : "msgs"}
         </span>
       </div>
 
+      <div className="p-4 sm:p-5">
       {loading && messages.length === 0 ? (
         <div className="mt-3 py-6 text-center text-xs text-slate-600" aria-busy="true">
           Loading fan chat…
@@ -266,6 +267,7 @@ export function ChatPanel({
           )}
         </form>
       )}
+      </div>
     </section>
   );
 }
