@@ -1371,7 +1371,9 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       });
     });
 
-    expect(within(summarySection).getAllByRole("article")).toHaveLength(2);
-    expect(summarySection).toHaveTextContent("Template summary");
+    const articles = within(summarySection).getAllByRole("article");
+    expect(articles).toHaveLength(2);
+    expect(summarySection).not.toHaveTextContent("Template summary");
+    expect(articles[1]).not.toHaveTextContent("AI summary");
   });
 });

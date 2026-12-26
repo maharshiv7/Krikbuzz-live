@@ -31,15 +31,11 @@ export function InningsSummaryCard({ summaries = [] }) {
                   {formatEndReason(sum.endReason)}
                 </span>
               </div>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  isAi
-                    ? "bg-emerald-50 text-emerald-800"
-                    : "bg-slate-100 text-slate-700"
-                }`}
-              >
-                {isAi ? "AI summary" : "Template summary"}
-              </span>
+              {isAi && (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  AI summary
+                </span>
+              )}
             </div>
 
             <h3 className="mt-2.5 text-sm font-bold text-slate-900 sm:text-base">
