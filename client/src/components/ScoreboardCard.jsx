@@ -229,7 +229,7 @@ export function ScoreboardCard({
               <span
                 role="status"
                 aria-live="polite"
-                className={`animate-bounce rounded-full px-3 py-1 text-xs font-extrabold tracking-wider uppercase shadow-sm ${eventBanner.classes}`}
+                className={`rounded-full px-3 py-1 text-xs font-extrabold tracking-wider uppercase shadow-sm ${eventBanner.classes}`}
               >
                 {eventBanner.label}
               </span>
