@@ -174,18 +174,29 @@ async function main() {
 
     ws.on("message", (data) => {
       const receivedAt = Date.now();
-      let ball;
+      let msg;
       try {
-        ball = JSON.parse(data.toString("utf8"));
+        msg = JSON.parse(data.toString("utf8"));
       } catch {
         client.errors += 1;
         return;
       }
 
-      if (ball?.type !== "ball" || !Number.isInteger(ball.seq)) {
+      // Skip valid non-ball channel events (M4 leaderboard, M5 chat, M6 commentary)
+      // while validating they do not carry a ball seq.
+      if (msg?.type === "leaderboard" || msg?.type === "chat" || msg?.type === "commentary") {
+        if (msg.seq !== undefined) {
+          client.errors += 1;
+        }
+        return;
+      }
+
+      if (msg?.type !== "ball" || !Number.isInteger(msg.seq)) {
         client.errors += 1;
         return;
       }
+
+      const ball = msg;
 
       const seq = ball.seq;
       const seenCount = (client.seen.get(seq) || 0) + 1;
