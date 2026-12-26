@@ -1011,7 +1011,7 @@ export default function App() {
             : "CONNECTING";
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#dbe6f5] via-[#e7eef8] to-[#dfe8f5] text-slate-900">
+    <div className="min-h-screen stadium-arena-bg text-slate-900">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[#a3e635] focus:px-3 focus:py-2 focus:text-xs focus:font-bold focus:text-[#0b1630]"
@@ -1023,7 +1023,7 @@ export default function App() {
         {liveAnnouncement}
       </div>
 
-      <header className="sticky top-0 z-30 bg-[#0b1630] text-white shadow-sm">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#071127]/95 text-white shadow-sm backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <button
@@ -1175,7 +1175,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigate("/")}
-                className="inline-flex items-center gap-1 rounded-lg px-1 py-0.5 text-xs font-semibold text-blue-700 hover:underline"
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-blue-100 transition hover:bg-white/20 hover:text-white"
               >
                 ← All matches
               </button>

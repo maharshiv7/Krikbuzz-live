@@ -16,10 +16,10 @@ export function HomePage({
     return (
       <section aria-label="Matches loading" className="space-y-4" aria-busy="true">
         <div>
-          <h1 className="font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+          <h1 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
             Match Centre
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600">
+          <p className="mt-0.5 text-xs text-blue-200">
             Live match hub & ball-by-ball action
           </p>
         </div>
@@ -66,10 +66,10 @@ export function HomePage({
     <section aria-label="Match centre">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+          <h1 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
             Match Centre
           </h1>
-          <p className="mt-0.5 text-xs text-slate-700">
+          <p className="mt-0.5 text-xs text-blue-200">
             Live ball-by-ball feed, both-innings scorecard, Playing XI, over predictions, AI Q&A, and fan chat
           </p>
         </div>
