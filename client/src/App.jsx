@@ -347,7 +347,11 @@ export default function App() {
     [inningsBalls, match]
   );
 
-  function handleAuthSuccess(result) {
+  const handleCloseAuth = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
+  const handleAuthSuccess = useCallback((result) => {
     saveSession({ token: result.token, user: result.user });
     setToken(result.token);
     setUser(result.user);
@@ -357,7 +361,7 @@ export default function App() {
     setChatError("");
     setSimulateError("");
     setAskError("");
-  }
+  }, []);
 
   function handleLogout() {
     clearSession();
@@ -910,7 +914,7 @@ export default function App() {
       <AuthModal
         isOpen={authModalOpen}
         initialMode={authMode}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={handleCloseAuth}
         onSuccess={handleAuthSuccess}
       />
     </div>

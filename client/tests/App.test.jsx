@@ -839,4 +839,192 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
 
     vi.useRealTimers();
   });
+
+  it("keeps focus on Email (and Password/Ask/Chat) and preserves typed values during live ball re-renders", async () => {
+    vi.useFakeTimers();
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+    });
+
+    // Open Sign up dialog and wait for one-time initial focus.
+    const signUpTrigger = screen.getByRole("button", { name: "Sign up" });
+    signUpTrigger.focus();
+    fireEvent.click(signUpTrigger);
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+
+    const nameInput = screen.getByLabelText("Name");
+    const emailInput = screen.getByLabelText("Email");
+    expect(document.activeElement).toBe(nameInput);
+
+    // Type name, move focus to Email, type email.
+    fireEvent.change(nameInput, { target: { value: "Aarav Fan" } });
+    emailInput.focus();
+    fireEvent.change(emailInput, { target: { value: "aarav@example.com" } });
+    expect(document.activeElement).toBe(emailInput);
+
+    // Live ball arrives -> App re-renders with new inline callbacks while Email is focused.
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 11,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 4,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+      });
+    });
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+
+    // Focus must remain on Email, and typed values must survive.
+    expect(document.activeElement).toBe(emailInput);
+    expect(nameInput.value).toBe("Aarav Fan");
+    expect(emailInput.value).toBe("aarav@example.com");
+
+    // Verify Shift+Tab from Close button (first focusable) wraps inside dialog cleanly, and Tab on last button wraps to first.
+    const closeBtn = screen.getByRole("button", { name: "Close dialog" });
+    closeBtn.focus();
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+
+    // Closing still returns focus to the original Sign up button.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(signUpTrigger);
+
+    // Check Sign In modal keeps focus on Password across live ball updates too.
+    const loginTrigger = screen.getAllByRole("button", { name: "Log in" })[0];
+    fireEvent.click(loginTrigger);
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    const passwordInput = screen.getByLabelText("Password");
+    passwordInput.focus();
+    fireEvent.change(passwordInput, { target: { value: "Secret123!" } });
+
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 12,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 2,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 1,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+      });
+    });
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(document.activeElement).toBe(passwordInput);
+    expect(passwordInput.value).toBe("Secret123!");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // Check Ask input keeps focus & text across live ball updates.
+    const askInput = screen.getByLabelText("Ask a question about the match");
+    askInput.focus();
+    fireEvent.change(askInput, { target: { value: "Who is top scorer?" } });
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 13,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 3,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 6,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+      });
+    });
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(document.activeElement).toBe(askInput);
+    expect(askInput.value).toBe("Who is top scorer?");
+
+    vi.useRealTimers();
+  });
+
+  it("keeps Fan chat input focus and typed draft intact during live ball re-renders", async () => {
+    localStorage.setItem(
+      "krikbuzz_session_v1",
+      JSON.stringify({
+        token: `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.sig`,
+        user: { id: "u1", name: "Virat Fan", role: "fan" },
+      })
+    );
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+    });
+
+    const chatInput = screen.getByLabelText("Fan chat message");
+    chatInput.focus();
+    fireEvent.change(chatInput, { target: { value: "Typing mid-over..." } });
+
+    act(() => {
+      activeWs.emitMessage({
+        type: "ball",
+        matchId: "demo",
+        seq: 11,
+        matchNumber: 1,
+        innings: 1,
+        over: 3,
+        ballInOver: 1,
+        isLegal: true,
+        striker: "Aarav Kulkarni",
+        nonStriker: "Rohan Deshmukh",
+        bowler: "Samarth Hegde",
+        batterRuns: 4,
+        extras: 0,
+        extraType: null,
+        wicket: null,
+      });
+    });
+
+    expect(document.activeElement).toBe(chatInput);
+    expect(chatInput.value).toBe("Typing mid-over...");
+  });
 });

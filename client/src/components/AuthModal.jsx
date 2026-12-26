@@ -21,10 +21,16 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
   const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
   const submitLockRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const initialModeRef = useRef(initialMode);
+  onCloseRef.current = onClose;
+  initialModeRef.current = initialMode;
 
   useEffect(() => {
-    setMode(initialMode);
-    setError("");
+    if (isOpen) {
+      setMode(initialMode);
+      setError("");
+    }
   }, [initialMode, isOpen]);
 
   useEffect(() => {
@@ -38,7 +44,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
 
     previousFocusRef.current = document.activeElement;
     const focusTimer = setTimeout(() => {
-      const targetId = mode === "signup" ? "auth-name" : "auth-email";
+      const targetId = initialModeRef.current === "signup" ? "auth-name" : "auth-email";
       const inputEl = dialogRef.current?.querySelector(`#${targetId}`);
       if (inputEl) {
         inputEl.focus();
@@ -50,7 +56,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current?.();
         return;
       }
 
@@ -79,7 +85,7 @@ export function AuthModal({ isOpen, initialMode = "login", onClose, onSuccess })
       clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, onClose, mode]);
+  }, [isOpen]);
 
   if (!isOpen) {
     return null;
