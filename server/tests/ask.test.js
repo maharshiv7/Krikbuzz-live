@@ -230,6 +230,37 @@ describe("Ask the match API", () => {
     expect(res2.body.answer).toContain("1 six hit so far");
   });
 
+  it("uses deterministic fallback if the LLM mistakenly refuses a valid cricket stat question", async () => {
+    await simulator.simulateNextBall({ batterRuns: 4, extras: 0, extraType: null, wicket: null });
+
+    customClassify.mockResolvedValue({ intent: "refuse", player: null, innings: null });
+
+    const topRes = await request(app)
+      .post("/api/matches/demo/ask")
+      .send({ question: "Who is the top scorer?" });
+    expect(topRes.status).toBe(200);
+    expect(topRes.body.answer).toContain("top scorer is Aarav Kulkarni (4 off 1 balls)");
+
+    const bowlRes = await request(app)
+      .post("/api/matches/demo/ask")
+      .send({ question: "Who is the best bowler?" });
+    expect(bowlRes.status).toBe(200);
+    expect(bowlRes.body.answer).toContain("0/4 in 0.1 overs");
+
+    // Genuine off-topic / prediction questions still refuse.
+    const winRes = await request(app)
+      .post("/api/matches/demo/ask")
+      .send({ question: "Who will win?" });
+    expect(winRes.status).toBe(200);
+    expect(winRes.body.answer).toMatch(/cannot make predictions/i);
+
+    const creditRes = await request(app)
+      .post("/api/matches/demo/ask")
+      .send({ question: "What is my credit score?" });
+    expect(creditRes.status).toBe(200);
+    expect(creditRes.body.answer).toMatch(/cannot make predictions or answer outside/i);
+  });
+
   it("enforces validation (400), unknown match (404), and per-user + per-IP rate limits (429)", async () => {
     const tightAskService = new AskService({
       simulator,
