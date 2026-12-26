@@ -1,6 +1,46 @@
+export const ALLOWED_MATCH_ID = "demo";
 const OFFLINE_MATCHES_KEY = "krikbuzz_offline_matches_v1";
 const OFFLINE_MATCH_PREFIX = "krikbuzz_offline_match_v1_";
 const MAX_CACHED_BALLS = 150;
+
+export function purgeRemovedMatchCaches() {
+  try {
+    const keysToDelete = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        key.startsWith(OFFLINE_MATCH_PREFIX) &&
+        key !== `${OFFLINE_MATCH_PREFIX}${ALLOWED_MATCH_ID}`
+      ) {
+        keysToDelete.push(key);
+      }
+    }
+    for (const key of keysToDelete) {
+      localStorage.removeItem(key);
+    }
+
+    const rawMatches = localStorage.getItem(OFFLINE_MATCHES_KEY);
+    if (rawMatches) {
+      const parsed = JSON.parse(rawMatches);
+      if (Array.isArray(parsed?.matches)) {
+        const filtered = parsed.matches.filter((m) => m?.id === ALLOWED_MATCH_ID);
+        if (filtered.length !== parsed.matches.length) {
+          if (filtered.length === 0) {
+            localStorage.removeItem(OFFLINE_MATCHES_KEY);
+          } else {
+            localStorage.setItem(
+              OFFLINE_MATCHES_KEY,
+              JSON.stringify({ matches: filtered, savedAt: parsed.savedAt || null })
+            );
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function sanitizeMatchForOffline(match) {
   if (!match || typeof match !== "object") {
@@ -34,7 +74,10 @@ export function saveOfflineMatches(matches, savedAt = new Date().toISOString()) 
     return;
   }
   try {
-    const cleanMatches = matches.map(sanitizeMatchForOffline).filter(Boolean);
+    purgeRemovedMatchCaches();
+    const cleanMatches = matches
+      .map(sanitizeMatchForOffline)
+      .filter((m) => m && m.id === ALLOWED_MATCH_ID);
     localStorage.setItem(
       OFFLINE_MATCHES_KEY,
       JSON.stringify({ matches: cleanMatches, savedAt })
@@ -46,6 +89,7 @@ export function saveOfflineMatches(matches, savedAt = new Date().toISOString()) 
 
 export function loadOfflineMatches() {
   try {
+    purgeRemovedMatchCaches();
     const raw = localStorage.getItem(OFFLINE_MATCHES_KEY);
     if (!raw) {
       return null;
@@ -54,8 +98,12 @@ export function loadOfflineMatches() {
     if (!Array.isArray(parsed?.matches)) {
       return null;
     }
+    const clean = parsed.matches.filter((m) => m?.id === ALLOWED_MATCH_ID);
+    if (clean.length === 0) {
+      return null;
+    }
     return {
-      matches: parsed.matches,
+      matches: clean,
       savedAt: parsed.savedAt || null,
     };
   } catch {
@@ -68,7 +116,7 @@ export function saveOfflineMatchSnapshot(
   { match, balls },
   savedAt = new Date().toISOString()
 ) {
-  if (!matchId || !match) {
+  if (!matchId || matchId !== ALLOWED_MATCH_ID || !match || match.id !== ALLOWED_MATCH_ID) {
     return null;
   }
   try {
@@ -88,7 +136,8 @@ export function saveOfflineMatchSnapshot(
 }
 
 export function loadOfflineMatchSnapshot(matchId) {
-  if (!matchId) {
+  purgeRemovedMatchCaches();
+  if (!matchId || matchId !== ALLOWED_MATCH_ID) {
     return null;
   }
   try {

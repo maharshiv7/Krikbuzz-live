@@ -51,6 +51,11 @@ const envSchema = z.object({
   LLM_DAILY_LIMIT: z.coerce.number().int().nonnegative().optional(),
   LLM_RESERVED_MODERATION: z.coerce.number().int().nonnegative().optional(),
   LLM_RESERVED_ASK: z.coerce.number().int().nonnegative().optional(),
+  REDIS_URL: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value ? value : undefined)),
 });
 
 export function validateEnv(source = process.env) {

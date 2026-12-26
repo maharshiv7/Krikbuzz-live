@@ -42,6 +42,7 @@ export function attachWebSocketServer({
   chatService = null,
   commentaryService = null,
   summaryService = null,
+  redisBus = null,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
   maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
@@ -49,12 +50,30 @@ export function attachWebSocketServer({
 }) {
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set();
+  const remoteWatchers = new Map(); // instanceId -> { matchCounts: Map<matchId, number>, updatedAt }
+
+  function publishLocalWatchers() {
+    if (!redisBus || !redisBus.isConnected()) {
+      return;
+    }
+    const counts = {};
+    for (const client of clients) {
+      if (!client.closed && client.matchId) {
+        counts[client.matchId] = (counts[client.matchId] || 0) + 1;
+      }
+    }
+    void redisBus.publish("watchers", {
+      instanceId: redisBus.instanceId,
+      counts,
+    });
+  }
 
   function removeClient(client, { terminate = false, closeCode = null, closeReason = "" } = {}) {
     if (!client.closed) {
       client.closed = true;
       client.buffer = [];
       clients.delete(client);
+      publishLocalWatchers();
     }
 
     try {
@@ -161,7 +180,7 @@ export function attachWebSocketServer({
     }
   }
 
-  function handleLeaderboard(event) {
+  function deliverLeaderboard(event) {
     if (clients.size === 0 || !event?.matchId) {
       return;
     }
@@ -180,7 +199,14 @@ export function attachWebSocketServer({
     }
   }
 
-  function handleChat(chatMessage) {
+  function handleLeaderboard(event) {
+    deliverLeaderboard(event);
+    if (redisBus && event?.matchId) {
+      void redisBus.publish("leaderboard", event);
+    }
+  }
+
+  function deliverChat(chatMessage) {
     if (clients.size === 0 || !chatMessage?.matchId) {
       return;
     }
@@ -215,8 +241,24 @@ export function attachWebSocketServer({
     }
   }
 
-  function handleCommentary(event) {
-    if (clients.size === 0 || !event?.matchId) {
+  function handleChat(chatMessage) {
+    deliverChat(chatMessage);
+    if (redisBus && chatMessage?.matchId) {
+      void redisBus.publish("chat", chatMessage);
+    }
+  }
+
+  function deliverCommentary(event) {
+    if (!event?.matchId) {
+      return;
+    }
+    if (typeof simulator.updateBallCommentary === "function" && typeof event.ballSeq === "number") {
+      simulator.updateBallCommentary(event.ballSeq, {
+        commentary: event.commentary,
+        commentarySource: event.commentarySource,
+      });
+    }
+    if (clients.size === 0) {
       return;
     }
 
@@ -232,11 +274,23 @@ export function attachWebSocketServer({
       if (client.closed || !client.ready || client.matchId !== event.matchId) {
         continue;
       }
-      sendNonBallPayload(client, payload);
+      if (client.sentCommentarySeqs.has(event.ballSeq)) {
+        continue;
+      }
+      if (sendNonBallPayload(client, payload)) {
+        client.sentCommentarySeqs.add(event.ballSeq);
+      }
     }
   }
 
-  function handleSummary(summaryEvent) {
+  function handleCommentary(event) {
+    deliverCommentary(event);
+    if (redisBus && event?.matchId) {
+      void redisBus.publish("commentary", event);
+    }
+  }
+
+  function deliverSummary(summaryEvent) {
     if (clients.size === 0 || !summaryEvent?.matchId) {
       return;
     }
@@ -272,6 +326,68 @@ export function attachWebSocketServer({
       }
       if (sendNonBallPayload(client, payload)) {
         client.sentSummaryIds.add(summaryEvent.id);
+      }
+    }
+  }
+
+  function handleSummary(summaryEvent) {
+    deliverSummary(summaryEvent);
+    if (redisBus && summaryEvent?.matchId) {
+      void redisBus.publish("summary", summaryEvent);
+    }
+  }
+
+  function handleRemoteWatchers(payload) {
+    if (!payload?.instanceId) {
+      return;
+    }
+    remoteWatchers.set(payload.instanceId, {
+      counts: payload.counts || {},
+      updatedAt: Date.now(),
+    });
+  }
+
+  async function handleRedisReconnected() {
+    publishLocalWatchers();
+    const activeMatchIds = new Set(
+      Array.from(clients)
+        .filter((c) => !c.closed && c.matchId)
+        .map((c) => c.matchId)
+    );
+    for (const mId of activeMatchIds) {
+      if (chatService) {
+        try {
+          const recentChats = await chatService.getRecentMessages(mId);
+          if (Array.isArray(recentChats)) {
+            for (const chatMsg of recentChats) {
+              deliverChat(chatMsg);
+            }
+          }
+        } catch (err) {
+          logger?.warn?.("[ws] Chat reload after Redis reconnect failed:", err?.message || err);
+        }
+      }
+      if (summaryService) {
+        try {
+          const storedSummaries = await summaryService.getSummariesForMatch(mId);
+          if (Array.isArray(storedSummaries)) {
+            for (const sum of [...storedSummaries].reverse()) {
+              deliverSummary(sum);
+            }
+          }
+        } catch (err) {
+          logger?.warn?.("[ws] Summary reload after Redis reconnect failed:", err?.message || err);
+        }
+      }
+      if (predictionService) {
+        try {
+          const leaderboard = await predictionService.getLeaderboard(mId);
+          if (leaderboard !== null) {
+            deliverLeaderboard({ matchId: mId, leaderboard });
+          }
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -315,11 +431,13 @@ export function attachWebSocketServer({
       sentChatIds: new Set(),
       summaryBuffer: [],
       sentSummaryIds: new Set(),
+      sentCommentarySeqs: new Set(),
       lastSentSeq: 0,
     };
 
     // Register and start buffering live balls BEFORE querying the database.
     clients.add(client);
+    publishLocalWatchers();
 
     ws.on("pong", () => {
       client.isAlive = true;
@@ -509,6 +627,13 @@ export function attachWebSocketServer({
     pingTimer.unref();
   }
 
+  const watcherSyncTimer = redisBus
+    ? setInterval(publishLocalWatchers, 5000)
+    : null;
+  if (watcherSyncTimer && typeof watcherSyncTimer.unref === "function") {
+    watcherSyncTimer.unref();
+  }
+
   wss.on("connection", handleConnection);
   server.on("upgrade", handleUpgrade);
   simulator.on("ball", handleBall);
@@ -524,9 +649,20 @@ export function attachWebSocketServer({
   if (summaryService) {
     summaryService.on("summary", handleSummary);
   }
+  if (redisBus) {
+    redisBus.on("leaderboard", deliverLeaderboard);
+    redisBus.on("chat", deliverChat);
+    redisBus.on("commentary", deliverCommentary);
+    redisBus.on("summary", deliverSummary);
+    redisBus.on("watchers", handleRemoteWatchers);
+    redisBus.on("reconnected", handleRedisReconnected);
+  }
 
   function close() {
     clearInterval(pingTimer);
+    if (watcherSyncTimer) {
+      clearInterval(watcherSyncTimer);
+    }
     server.off("upgrade", handleUpgrade);
     simulator.off("ball", handleBall);
     if (predictionService) {
@@ -541,6 +677,14 @@ export function attachWebSocketServer({
     if (summaryService) {
       summaryService.off("summary", handleSummary);
     }
+    if (redisBus) {
+      redisBus.off("leaderboard", deliverLeaderboard);
+      redisBus.off("chat", deliverChat);
+      redisBus.off("commentary", deliverCommentary);
+      redisBus.off("summary", deliverSummary);
+      redisBus.off("watchers", handleRemoteWatchers);
+      redisBus.off("reconnected", handleRedisReconnected);
+    }
 
     for (const client of Array.from(clients)) {
       removeClient(client, { terminate: true });
@@ -551,14 +695,27 @@ export function attachWebSocketServer({
     });
   }
 
-  function getClientCount(matchId = null) {
-    if (!matchId) {
-      return clients.size;
-    }
+  function getClientCount(matchId = null, { includeRemote = false } = {}) {
     let count = 0;
     for (const client of clients) {
-      if (!client.closed && client.matchId === matchId) {
+      if (!client.closed && (!matchId || client.matchId === matchId)) {
         count += 1;
+      }
+    }
+    if (includeRemote && redisBus) {
+      const now = Date.now();
+      for (const [id, entry] of remoteWatchers.entries()) {
+        if (now - entry.updatedAt > 15_000) {
+          remoteWatchers.delete(id);
+          continue;
+        }
+        if (!matchId) {
+          for (const v of Object.values(entry.counts || {})) {
+            count += v;
+          }
+        } else {
+          count += entry.counts?.[matchId] || 0;
+        }
       }
     }
     return count;

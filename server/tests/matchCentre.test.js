@@ -169,13 +169,12 @@ describe("Match Centre API: Playing XI, completed matches, and prediction lock",
     expect(res.body.matches[0].winProbability.label).toMatch(/estimate/i);
   });
 
-  it("exposes earlier completed matches from stored balls, shows results, and rejects predictions with 409", async () => {
-    // Complete Match 1: Team 1 scores 12 runs (all out); Team 2 chases 13 in 3 sixes!
+  it("returns only demo from GET /api/matches across match loops and rejects removed/unknown match IDs with 404", async () => {
+    // Complete Match 1: Team 1 scores 12 runs (all out); Team 2 chases 13 in 3 sixes.
     await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null });
     await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null });
     await bowlWickets(10);
 
-    // Innings 2: Team 2 hits 18 runs -> Bengaluru Blaze wins by 10 wickets!
     await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null });
     await simulator.simulateNextBall({ batterRuns: 6, extras: 0, extraType: null, wicket: null });
     const matchEndRes = await simulator.simulateNextBall({
@@ -191,36 +190,32 @@ describe("Match Centre API: Playing XI, completed matches, and prediction lock",
 
     const matchesRes = await request(app).get("/api/matches");
     expect(matchesRes.status).toBe(200);
-    expect(matchesRes.body.matches).toHaveLength(2);
+    expect(matchesRes.body.matches).toHaveLength(1);
+    expect(matchesRes.body.matches[0].id).toBe("demo");
+    expect(matchesRes.body.matches[0].status).toBe("live");
+    expect(matchesRes.body.matches[0].matchNumber).toBe(2);
 
-    const [liveMatch, completedMatch] = matchesRes.body.matches;
-    expect(liveMatch.id).toBe("demo");
-    expect(liveMatch.status).toBe("live");
-    expect(liveMatch.matchNumber).toBe(2);
+    // Old/removed/unknown match IDs (demo-m1, match2, match3) all return 404.
+    for (const removedId of ["demo-m1", "match2", "match3", "unknown"]) {
+      const ballsRes = await request(app).get(`/api/matches/${removedId}/balls?since=0`);
+      expect(ballsRes.status).toBe(404);
 
-    expect(completedMatch.id).toBe("demo-m1");
-    expect(completedMatch.status).toBe("completed");
-    expect(completedMatch.matchNumber).toBe(1);
-    expect(completedMatch.result.text).toMatch(/Bengaluru Blaze won by 10 wickets/i);
-    expect(completedMatch.winProbability.teams[0].probability).toBe(0);
-    expect(completedMatch.winProbability.teams[1].probability).toBe(100);
-    expect(completedMatch.teams[0].players).toHaveLength(11);
+      const lbRes = await request(app).get(`/api/matches/${removedId}/leaderboard`);
+      expect(lbRes.status).toBe(404);
 
-    // Balls API returns only Match 1 balls for demo-m1.
-    const ballsRes = await request(app).get("/api/matches/demo-m1/balls?since=0");
-    expect(ballsRes.status).toBe(200);
-    expect(ballsRes.body.balls.every((b) => b.matchNumber === 1)).toBe(true);
+      const sumRes = await request(app).get(`/api/matches/${removedId}/summaries`);
+      expect(sumRes.status).toBe(404);
 
-    // Predictions and simulate are rejected (409) on completed matches.
-    const predRes = await request(app)
-      .post("/api/matches/demo-m1/predictions")
-      .set("Authorization", `Bearer ${fanToken}`)
-      .send({ innings: 1, over: 1, bucket: "6-10" });
-    expect(predRes.status).toBe(409);
+      const predRes = await request(app)
+        .post(`/api/matches/${removedId}/predictions`)
+        .set("Authorization", `Bearer ${fanToken}`)
+        .send({ innings: 1, over: 1, bucket: "6-10" });
+      expect(predRes.status).toBe(404);
 
-    const simRes = await request(app)
-      .post("/api/matches/demo-m1/simulate")
-      .set("Authorization", `Bearer ${adminToken}`);
-    expect(simRes.status).toBe(409);
+      const simRes = await request(app)
+        .post(`/api/matches/${removedId}/simulate`)
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(simRes.status).toBe(404);
+    }
   });
 });

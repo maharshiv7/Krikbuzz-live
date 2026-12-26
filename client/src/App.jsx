@@ -35,9 +35,11 @@ import {
   matchReducer,
 } from "./lib/matchState.js";
 import {
+  ALLOWED_MATCH_ID,
   formatSavedTime,
   loadOfflineMatches,
   loadOfflineMatchSnapshot,
+  purgeRemovedMatchCaches,
   saveOfflineMatches,
   saveOfflineMatchSnapshot,
 } from "./lib/offlineCache.js";
@@ -153,6 +155,10 @@ export default function App() {
   const activeMatchId = route.matchId;
 
   useEffect(() => {
+    purgeRemovedMatchCaches();
+  }, []);
+
+  useEffect(() => {
     const onPopState = () => {
       setRoute(parseRoute(window.location.pathname));
     };
@@ -214,7 +220,7 @@ export default function App() {
     }
     try {
       const data = await fetchMatches();
-      const nextMatches = data.matches || [];
+      const nextMatches = (data.matches || []).filter((m) => m.id === ALLOWED_MATCH_ID);
       setHomeMatches(nextMatches);
       setHomeError("");
       const savedAt = new Date().toISOString();
@@ -309,6 +315,12 @@ export default function App() {
     setActiveTab("live");
 
     const applyOfflineFallback = (fallbackErr = null) => {
+      if (activeMatchId !== ALLOWED_MATCH_ID) {
+        purgeRemovedMatchCaches();
+        dispatchMatch({ type: "INIT_MATCH", match: null, balls: [] });
+        setLoadError("");
+        return false;
+      }
       const cached = loadOfflineMatchSnapshot(activeMatchId);
       if (cached?.match) {
         const cachedBalls = [...(cached.balls || [])].sort((a, b) => b.seq - a.seq);
@@ -1092,22 +1104,24 @@ export default function App() {
               >
                 <h1 className="text-lg font-bold text-slate-900">Match not found</h1>
                 <p className="mt-1 text-xs text-slate-600">
-                  This match may have been pruned after newer matches completed.
+                  {activeMatchId && activeMatchId !== ALLOWED_MATCH_ID
+                    ? `Match "${activeMatchId}" is no longer available. Only the live "demo" match is active.`
+                    : "The live match could not be found."}
                 </p>
-                <div className="mt-3 flex justify-center gap-2">
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/matches/${ALLOWED_MATCH_ID}`)}
+                    className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    Go to Live Demo Match
+                  </button>
                   <button
                     type="button"
                     onClick={() => navigate("/")}
                     className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                   >
                     Back to Match Centre
-                  </button>
-                  <button
-                    type="button"
-                    onClick={loadInitialMatch}
-                    className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    Retry
                   </button>
                 </div>
               </div>

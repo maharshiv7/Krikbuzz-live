@@ -18,6 +18,7 @@ import { Prediction } from "./models/Prediction.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
 import { PredictionService } from "./predictions/predictionService.js";
+import { RedisBus } from "./realtime/redisBus.js";
 import { MatchSimulator } from "./simulator/matchSimulator.js";
 import { attachWebSocketServer } from "./ws/wsServer.js";
 
@@ -42,7 +43,10 @@ async function startServer() {
     adminPassword: env.ADMIN_PASSWORD,
   });
 
-  const simulator = new MatchSimulator();
+  const redisBus = new RedisBus({ redisUrl: env.REDIS_URL });
+  await redisBus.connect();
+
+  const simulator = new MatchSimulator({ redisBus });
   await simulator.init();
 
   const predictionService = new PredictionService({ simulator });
@@ -54,7 +58,8 @@ async function startServer() {
   let wsHub = null;
   const commentaryService = new CommentaryService({
     simulator,
-    hasWatchers: (matchId) => Boolean(wsHub && wsHub.getClientCount(matchId) > 0),
+    hasWatchers: (matchId) =>
+      Boolean(wsHub && wsHub.getClientCount(matchId, { includeRemote: true }) > 0),
   });
   commentaryService.attach();
 
@@ -79,10 +84,15 @@ async function startServer() {
     chatService,
     commentaryService,
     summaryService,
+    redisBus,
   });
 
   server.listen(env.PORT, () => {
-    console.log(`Krikbuzz Live server listening on port ${env.PORT}`);
+    console.log(
+      `Krikbuzz Live server listening on port ${env.PORT}${
+        redisBus.enabled ? ` (redis=${redisBus.isConnected() ? "connected" : "fallback-db"})` : ""
+      }`
+    );
     simulator.start();
   });
 
@@ -95,6 +105,7 @@ async function startServer() {
     predictionService.detach();
     await predictionService.flush();
     await wsHub.close();
+    await redisBus.close();
     server.close(async () => {
       await disconnectDb();
       process.exit(0);

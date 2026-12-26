@@ -28,15 +28,17 @@ Real-time mobile-first cricket match centre with live WebSocket ball-by-ball upd
 |  - Chat Moderation & Rate Limiter (5 msgs / 10s atomic update)    |
 |  - AI Commentary, Ask & Innings Summaries (Groq / Gemini fallback)  |
 |  - Offline PWA Scorecard (Manifest, Icons & Cache-Busting SW)      |
-+----------------+--------------------------------+-----------------+
-                 |                                |
-                 v                                v
-+--------------------------------+  +-------------------------------+
-|  MongoDB Atlas (Mongoose 9)    |  |  LLM Providers (Free Tier)    |
-|  - users, balls, matches       |  |  - Groq / Gemini REST API     |
-|  - predictions, chatmessages   |  |  - QuotaManager daily budget  |
-|  - simulatorlocks, ratelimits  |  |  - Template & rule fallbacks  |
-+--------------------------------+  +-------------------------------+
+|  - Optional Redis Pub/Sub Hub (multi-instance fan-out + healing)  |
++----------------+----------------+---------------+-----------------+
+                 |                |               |
+                 v                v               v
++----------------------+  +---------------+  +----------------------+
+|  MongoDB Atlas       |  | Redis Pub/Sub |  | LLM Providers        |
+|  - users, balls      |  | (Optional     |  | - Groq / Gemini REST |
+|  - matches, locks    |  |  REDIS_URL)   |  | - QuotaManager cap   |
+|  - predictions, chat |  |  Multi-node   |  | - Template/rule      |
+|  - summaries, limits |  |  fan-out      |  |   fallbacks          |
++----------------------+  +---------------+  +----------------------+
 ```
 
 ## Setup
@@ -50,7 +52,7 @@ Real-time mobile-first cricket match centre with live WebSocket ball-by-ball upd
 cd server
 npm install
 cp .env.example .env
-# Fill in your values in server/.env
+# Fill in your values in server/.env (optionally set REDIS_URL=redis://127.0.0.1:6379)
 npm run dev
 ```
 
@@ -89,6 +91,7 @@ Optional / Integrations:
 - `LLM_RESERVED_ASK`
 - `TEST_MONGODB_URI`
 - `TEST_DB_NAME`
+- `REDIS_URL` (optional; enables multi-instance Redis pub/sub scaling)
 
 ### Client (`client/.env`)
 - `VITE_API_URL`
@@ -133,10 +136,12 @@ cd server
 npm test
 ```
 
-WebSocket 50-client fan-out & reconnect load test:
+WebSocket 50-client fan-out & reconnect load test (single instance or split across 2 Redis-backed instances):
 ```bash
 cd server
 node scripts/load-test.js http://localhost:4000
+# Split 50 clients across 2 local instances sharing Redis (add --failover to test stopping an instance):
+node scripts/load-test.js http://localhost:4001 http://localhost:4002 --duration 20
 # Against Render (e.g. 3-minute run):
 node scripts/load-test.js https://krikbuzz-live-aino.onrender.com --duration 180
 ```
@@ -153,4 +158,4 @@ npm run build
 - **Free AI Quota & Template Commentary:** `QuotaManager` enforces a daily cap (`LLM_DAILY_LIMIT`) and reserves budget for chat moderation and Ask so live commentary cannot exhaust it. When free-tier Groq/Gemini rate limits are hit or daily commentary quota runs out, balls automatically use deterministic template commentary (`commentarySource: "template"`).
 - **LLM Moderation Timeout Budget:** Chat moderation enforces a ~1.5 s combined timeout across primary and fallback LLMs. If both time out or fail, word-list-clean messages are allowed (`source: "llm_fallback"`) and logged so chat remains responsive.
 - **Cold Starts on Free Hosting:** Render free instances spin down when idle, causing an initial 20–45 second wake-up delay on the first API request (explained in the UI loading banner).
-- **Single-Match Simulation & Optional Scope:** Only match `"demo"` actively simulates live balls; earlier completed matches (`demo-m1`, `demo-m2`, etc.) shown in Match Centre are read-only histories reconstructed from stored deliveries. G2 (AI 3-highlight innings summaries) and Bonus Offline PWA Scorecard are implemented; multi-instance Redis Pub/Sub (G1), push notifications, and voice Ask are not implemented.
+- **Single-Match Simulation & Optional Scope:** Only match `"demo"` is active (`GET /api/matches` returns only `"demo"` and unknown match IDs return `404`). **G1** (2-instance Redis pub/sub scaling when `REDIS_URL` is configured), **G2** (AI 3-highlight innings summaries), and **Bonus** Offline PWA Scorecard are implemented; push notifications and voice Ask are not implemented.

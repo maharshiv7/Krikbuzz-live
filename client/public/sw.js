@@ -38,6 +38,17 @@ self.addEventListener("activate", (event) => {
             .map((key) => caches.delete(key))
         )
       )
+      .then(async () => {
+        // Also prune any stale non-precache URLs (e.g. old removed match routes).
+        const cache = await caches.open(CACHE_NAME);
+        const requests = await cache.keys();
+        const allowedSet = new Set(PRECACHE_URLS);
+        await Promise.all(
+          requests
+            .filter((req) => !allowedSet.has(new URL(req.url).pathname))
+            .map((req) => cache.delete(req))
+        );
+      })
       .then(() => self.clients.claim())
   );
 });

@@ -17,50 +17,27 @@ import {
 import { DEMO_MATCH_ID, DEMO_TEAMS } from "./teams.js";
 import { computeWinProbability } from "./winProbability.js";
 
-export function formatMatchResult({ teams, matchNumber, innings1Score, innings2Score }) {
-  const { battingTeam: team1 } = getTeamsForInnings(teams, matchNumber, 1);
-  const { battingTeam: team2 } = getTeamsForInnings(teams, matchNumber, 2);
-  const r1 = innings1Score?.runs ?? 0;
-  const r2 = innings2Score?.runs ?? 0;
-  const w2 = innings2Score?.wickets ?? 0;
-
-  if (r2 > r1) {
-    const wicketsLeft = Math.max(1, 10 - w2);
-    return {
-      winner: team2.name,
-      text: `${team2.name} won by ${wicketsLeft} ${wicketsLeft === 1 ? "wicket" : "wickets"}`,
-    };
-  }
-  if (r1 > r2) {
-    const margin = r1 - r2;
-    return {
-      winner: team1.name,
-      text: `${team1.name} won by ${margin} ${margin === 1 ? "run" : "runs"}`,
-    };
-  }
-  return {
-    winner: null,
-    text: `Match tied (${r1} runs each)`,
-  };
-}
-
-function summarizeInningsBalls(balls) {
-  let runs = 0;
-  let wickets = 0;
-  let legalBalls = 0;
-  for (const b of balls) {
-    runs += (b.batterRuns || 0) + (b.extras || 0);
-    if (b.wicket) wickets += 1;
-    if (b.isLegal) legalBalls += 1;
-  }
-  return { runs, wickets, legalBalls };
-}
-
 export const DEFAULT_BALL_INTERVAL_MS = 2500;
 export const DEFAULT_MAX_RETAINED_MATCHES = 3;
 export const DEFAULT_LEASE_MS = 2200;
 export const DEFAULT_STANDBY_POLL_MS = 350;
 export const DEFAULT_RECENT_CACHE_SIZE = 200;
+
+function summarizeInningsBalls(balls) {
+  let runs = 0;
+  let wickets = 0;
+  let legalBalls = 0;
+  for (const ball of balls) {
+    runs += Number(ball.batterRuns || 0) + Number(ball.extras || 0);
+    if (ball.wicket) {
+      wickets += 1;
+    }
+    if (ball.isLegal) {
+      legalBalls += 1;
+    }
+  }
+  return { runs, wickets, legalBalls };
+}
 
 export class MatchSimulator extends EventEmitter {
   constructor({
@@ -76,6 +53,7 @@ export class MatchSimulator extends EventEmitter {
     ownerId = crypto.randomUUID(),
     intervalMs = DEFAULT_BALL_INTERVAL_MS,
     maxRetainedMatches = DEFAULT_MAX_RETAINED_MATCHES,
+    redisBus = null,
     rng = Math.random,
     logger = console,
   } = {}) {
@@ -92,13 +70,13 @@ export class MatchSimulator extends EventEmitter {
     this.ownerId = ownerId;
     this.intervalMs = intervalMs;
     this.maxRetainedMatches = maxRetainedMatches;
+    this._redisBus = redisBus;
     this._rng = rng;
     this._logger = logger;
 
     this._state = null;
     this._lastBall = null;
     this._firstInningsScore = null;
-    this._completedMatches = [];
     this._lastEmittedSeq = 0;
     this._recentBalls = [];
     this._cacheInitialized = false;
@@ -107,6 +85,17 @@ export class MatchSimulator extends EventEmitter {
     this._hasLease = false;
     this._running = false;
     this._queue = Promise.resolve();
+
+    this._onRemoteBall = (ball) => {
+      void this.handleRemoteBall(ball);
+    };
+    this._onRedisReconnected = () => {
+      void this.syncFromDbIfBehind({ emitNewBalls: true });
+    };
+    if (this._redisBus) {
+      this._redisBus.on("ball", this._onRemoteBall);
+      this._redisBus.on("reconnected", this._onRedisReconnected);
+    }
   }
 
   parseMatchRef(id) {
@@ -116,36 +105,15 @@ export class MatchSimulator extends EventEmitter {
     if (id === this.matchId) {
       return { isLive: true, matchId: this.matchId, matchNumber: null };
     }
-    const prefix = `${this.matchId}-m`;
-    if (id.startsWith(prefix)) {
-      const rawNum = id.slice(prefix.length);
-      if (/^\d+$/.test(rawNum)) {
-        const matchNumber = Number(rawNum);
-        const completed = this._completedMatches.find(
-          (m) => m.matchNumber === matchNumber
-        );
-        if (completed) {
-          return {
-            isLive: false,
-            matchId: this.matchId,
-            matchNumber,
-            summary: completed,
-          };
-        }
-      }
-    }
     return null;
   }
 
   hasMatch(matchId) {
-    return Boolean(this.parseMatchRef(matchId));
+    return matchId === this.matchId;
   }
 
   getMatchById(matchId) {
-    const ref = this.parseMatchRef(matchId);
-    if (!ref) return null;
-    if (ref.isLive) return this.getMatchSummary();
-    return ref.summary;
+    return matchId === this.matchId ? this.getMatchSummary() : null;
   }
 
   isBowlingOwner() {
@@ -322,7 +290,6 @@ export class MatchSimulator extends EventEmitter {
       });
       this._lastBall = null;
       this._firstInningsScore = null;
-      this._completedMatches = [];
       this._recentBalls = [];
       this._cacheInitialized = this._recentCacheSize > 0;
       if (updateEmittedSeq) {
@@ -415,7 +382,6 @@ export class MatchSimulator extends EventEmitter {
     }
 
     await this._upsertMatchDoc(this._state.matchNumber, { status: "live" });
-    await this._refreshCompletedMatches();
 
     return this.getMatchSummary();
   }
@@ -455,140 +421,6 @@ export class MatchSimulator extends EventEmitter {
     }
   }
 
-  async _refreshCompletedMatches() {
-    if (!this._state) {
-      this._completedMatches = [];
-      return [];
-    }
-
-    const currentMatchNumber = this._state.matchNumber;
-    if (currentMatchNumber <= 1) {
-      this._completedMatches = [];
-      return [];
-    }
-
-    const storedBalls = await this._ballModel
-      .find({
-        matchId: this.matchId,
-        matchNumber: { $lt: currentMatchNumber },
-      })
-      .sort({ seq: 1 })
-      .lean();
-
-    if (storedBalls.length === 0) {
-      this._completedMatches = [];
-      return [];
-    }
-
-    const matchDocs = this._matchModel
-      ? await this._matchModel
-          .find({
-            matchId: this.matchId,
-            matchNumber: { $lt: currentMatchNumber },
-          })
-          .lean()
-      : [];
-    const metaByNumber = new Map(matchDocs.map((m) => [m.matchNumber, m]));
-
-    const byMatchNumber = new Map();
-    for (const ball of storedBalls) {
-      if (!byMatchNumber.has(ball.matchNumber)) {
-        byMatchNumber.set(ball.matchNumber, []);
-      }
-      byMatchNumber.get(ball.matchNumber).push(ball);
-    }
-
-    const completed = [];
-    const numbersDesc = Array.from(byMatchNumber.keys()).sort((a, b) => b - a);
-    for (const num of numbersDesc) {
-      const mBalls = byMatchNumber.get(num);
-      const last = mBalls[mBalls.length - 1];
-      if (!last?.matchEnded) {
-        continue;
-      }
-
-      const meta = metaByNumber.get(num);
-      const teams = (meta?.teams?.length === 2 ? meta.teams : this.teams).map((team) => ({
-        name: team.name,
-        shortName: team.shortName,
-        players: [...(team.players || [])],
-      }));
-
-      const inn1Balls = mBalls.filter((b) => b.innings === 1);
-      const inn2Balls = mBalls.filter((b) => b.innings === 2);
-      const s1 = summarizeInningsBalls(inn1Balls);
-      const s2 = summarizeInningsBalls(inn2Balls);
-      const target = inn1Balls.length > 0 ? s1.runs + 1 : null;
-
-      const { battingTeam: team1 } = getTeamsForInnings(teams, num, 1);
-      const { battingTeam: team2 } = getTeamsForInnings(teams, num, 2);
-
-      const scorecard1 = computeScorecard({ ...s1, target: null });
-      const scorecard2 = computeScorecard({ ...s2, target });
-      const result = formatMatchResult({
-        teams,
-        matchNumber: num,
-        innings1Score: scorecard1,
-        innings2Score: scorecard2,
-      });
-
-      const winProbability = computeWinProbability({
-        teams,
-        matchNumber: num,
-        innings: 2,
-        runs: scorecard2.runs,
-        wickets: scorecard2.wickets,
-        legalBalls: scorecard2.legalBalls,
-        target,
-        status: "completed",
-        innings1Runs: scorecard1.runs,
-        innings2Score: scorecard2,
-      });
-
-      if (!meta || meta.status !== "completed" || meta.resultText !== result.text) {
-        await this._upsertMatchDoc(num, {
-          status: "completed",
-          resultText: result.text,
-          winner: result.winner,
-          teams,
-        });
-      }
-
-      completed.push({
-        id: `${this.matchId}-m${num}`,
-        parentMatchId: this.matchId,
-        format: "T20",
-        status: "completed",
-        teams,
-        matchNumber: num,
-        innings: 2,
-        battingTeam: team2.name,
-        bowlingTeam: team1.name,
-        striker: last.striker,
-        nonStriker: last.nonStriker,
-        bowler: last.bowler,
-        target,
-        lastSeq: last.seq,
-        firstInningsScore: {
-          team: team1.name,
-          shortName: team1.shortName,
-          ...scorecard1,
-        },
-        inningsScores: [
-          { innings: 1, team: team1.name, shortName: team1.shortName, ...scorecard1 },
-          { innings: 2, team: team2.name, shortName: team2.shortName, ...scorecard2 },
-        ],
-        scorecard: scorecard2,
-        result,
-        winProbability,
-        lastBall: toPublicBall(last),
-      });
-    }
-
-    this._completedMatches = completed;
-    return completed;
-  }
-
   start() {
     if (this._running) {
       return;
@@ -620,6 +452,10 @@ export class MatchSimulator extends EventEmitter {
 
   async stop() {
     this._running = false;
+    if (this._redisBus) {
+      this._redisBus.off("ball", this._onRemoteBall);
+      this._redisBus.off("reconnected", this._onRedisReconnected);
+    }
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = null;
@@ -670,7 +506,10 @@ export class MatchSimulator extends EventEmitter {
         return;
       }
 
-      this._scheduleNext(this._standbyPollMs);
+      const nextStandbyDelay = this._redisBus?.isConnected?.()
+        ? Math.max(this._standbyPollMs, 1500)
+        : this._standbyPollMs;
+      this._scheduleNext(nextStandbyDelay);
     }, delayMs);
 
     if (typeof this._timer.unref === "function") {
@@ -689,11 +528,19 @@ export class MatchSimulator extends EventEmitter {
   }
 
   async _tickTimerBall() {
+    const wasStandby = !this._hasLease;
+    const hasLease = await this.acquireOrRenewLease();
+    if (!hasLease) {
+      // Check latest seq outside the queue so standby Redis deliveries never wait on DB polling.
+      const dbLatestSeq = await this.getLatestSeq(this.matchId);
+      if (dbLatestSeq > this._lastEmittedSeq) {
+        await this.syncFromDbIfBehind({ emitNewBalls: true });
+      }
+      return null;
+    }
+
     return this._enqueue(async () => {
-      const wasStandby = !this._hasLease;
-      const hasLease = await this.acquireOrRenewLease();
-      if (!hasLease) {
-        await this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+      if (!this._hasLease) {
         return null;
       }
 
@@ -760,6 +607,36 @@ export class MatchSimulator extends EventEmitter {
 
     const publicBall = toPublicBall(savedDoc);
 
+    this._commitAppliedBall(nextState, publicBall);
+
+    const emitStartMs = Date.now();
+    this.emit("ball", publicBall);
+    const broadcastMs = Date.now() - emitStartMs;
+
+    if (this._redisBus) {
+      void this._redisBus.publish("ball", publicBall);
+    }
+
+    if (typeof this._logger?.info === "function") {
+      this._logger.info(
+        `[sim] match=${this.matchId} seq=${publicBall.seq} saveMs=${saveMs} broadcastMs=${broadcastMs}`
+      );
+    }
+
+    if (publicBall.matchEnded) {
+      await this.pruneOldMatches(publicBall.matchNumber);
+      await this._upsertMatchDoc(this._state.matchNumber, { status: "live" });
+    } else {
+      await this.pruneOldMatches(publicBall.matchNumber);
+    }
+
+    return {
+      ball: publicBall,
+      match: this.getMatchSummary(),
+    };
+  }
+
+  _commitAppliedBall(nextState, publicBall) {
     if (nextState.inningsEnded && nextState.innings === 1) {
       const { battingTeam: team1 } = getTeamsForInnings(
         this.teams,
@@ -785,29 +662,56 @@ export class MatchSimulator extends EventEmitter {
     this._lastBall = publicBall;
     this._lastEmittedSeq = Math.max(this._lastEmittedSeq, publicBall.seq);
     this._appendToCache(publicBall);
+  }
 
-    const emitStartMs = Date.now();
-    this.emit("ball", publicBall);
-    const broadcastMs = Date.now() - emitStartMs;
+  async handleRemoteBall(ball) {
+    return this._enqueue(async () => {
+      if (!ball || ball.matchId !== this.matchId || typeof ball.seq !== "number") {
+        return null;
+      }
 
-    if (typeof this._logger?.info === "function") {
-      this._logger.info(
-        `[sim] match=${this.matchId} seq=${publicBall.seq} saveMs=${saveMs} broadcastMs=${broadcastMs}`
+      if (!this._state) {
+        await this.init({ updateEmittedSeq: false });
+      }
+
+      if (ball.seq <= this._lastEmittedSeq) {
+        return null;
+      }
+
+      // Pub/sub gap detected: fetch all missed balls in seq order from MongoDB.
+      if (ball.seq > this._lastEmittedSeq + 1) {
+        return this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+      }
+
+      const canApplyDirectly =
+        this._state &&
+        !this._state.inningsEnded &&
+        ball.matchNumber === this._state.matchNumber &&
+        ball.innings === this._state.innings &&
+        this._state.seq === ball.seq - 1;
+
+      if (!canApplyDirectly) {
+        return this._syncFromDbIfBehindLocked({ emitNewBalls: true });
+      }
+
+      const result = applyDelivery(
+        this._state,
+        {
+          batterRuns: ball.batterRuns ?? 0,
+          extras: ball.extras ?? 0,
+          extraType: ball.extraType ?? null,
+          wicket: ball.wicket ?? null,
+          bowler: ball.bowler,
+          timestamp: ball.timestamp,
+        },
+        { rng: this._rng }
       );
-    }
 
-    if (publicBall.matchEnded) {
-      await this.pruneOldMatches(publicBall.matchNumber);
-      await this._refreshCompletedMatches();
-      await this._upsertMatchDoc(this._state.matchNumber, { status: "live" });
-    } else {
-      await this.pruneOldMatches(publicBall.matchNumber);
-    }
+      this._commitAppliedBall(result.nextState, ball);
+      this.emit("ball", ball);
 
-    return {
-      ball: publicBall,
-      match: this.getMatchSummary(),
-    };
+      return ball;
+    });
   }
 
   async pruneOldMatches(currentMatchNumber) {
@@ -829,9 +733,6 @@ export class MatchSimulator extends EventEmitter {
         this._matchModel ? this._matchModel.deleteMany(filter) : Promise.resolve(),
         InningsSummary ? InningsSummary.deleteMany(filter) : Promise.resolve(),
       ]);
-      this._completedMatches = this._completedMatches.filter(
-        (m) => m.matchNumber >= minKeepMatch
-      );
       return result?.deletedCount ?? 0;
     } catch (error) {
       this._logger.error(
@@ -899,35 +800,17 @@ export class MatchSimulator extends EventEmitter {
 
   listMatches() {
     const summary = this.getMatchSummary();
-    if (!summary) {
-      return [];
-    }
-    return [summary, ...this._completedMatches];
+    return summary ? [summary] : [];
   }
 
   async listMatchesFresh() {
     const summary = await this.syncFromDbIfBehind();
-    if (!summary) {
-      return [];
-    }
-    return [summary, ...this._completedMatches];
+    return summary ? [summary] : [];
   }
 
   async getReplay(matchId, requestedSince = 0) {
-    const ref = this.parseMatchRef(matchId);
-    if (!ref) {
+    if (matchId !== this.matchId) {
       return null;
-    }
-
-    if (!ref.isLive) {
-      const latestSeq = ref.summary.lastSeq ?? 0;
-      const effectiveSince =
-        requestedSince > latestSeq ? latestSeq : requestedSince;
-      const balls =
-        effectiveSince < latestSeq
-          ? await this.getBallsSince(matchId, effectiveSince)
-          : [];
-      return { effectiveSince, balls, source: "db" };
     }
 
     if (this._cacheInitialized && this._recentCacheSize > 0) {
@@ -969,18 +852,14 @@ export class MatchSimulator extends EventEmitter {
   }
 
   async getBallsSince(matchId, since = 0) {
-    const ref = this.parseMatchRef(matchId);
-    if (!ref) {
+    if (matchId !== this.matchId) {
       return null;
     }
 
     const query = {
-      matchId: ref.matchId,
+      matchId: this.matchId,
       seq: { $gt: since },
     };
-    if (!ref.isLive) {
-      query.matchNumber = ref.matchNumber;
-    }
 
     const docs = await this._ballModel
       .find(query)

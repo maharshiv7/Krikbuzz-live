@@ -1,8 +1,9 @@
 import WebSocket from "ws";
 
 function parseCliArgs(argv) {
-  let serverUrl = null;
+  const serverUrls = [];
   let durationSec = null;
+  let failover = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -12,18 +13,26 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg.startsWith("--duration=")) {
       durationSec = Number(arg.slice("--duration=".length));
-    } else if (!arg.startsWith("-") && !serverUrl) {
-      serverUrl = arg;
+    } else if (arg === "--failover") {
+      failover = true;
+    } else if (!arg.startsWith("-")) {
+      serverUrls.push(arg);
     }
   }
 
-  return { serverUrl, durationSec };
+  return { serverUrls, durationSec, failover };
 }
 
-const { serverUrl: rawServerUrl, durationSec } = parseCliArgs(process.argv.slice(2));
-if (!rawServerUrl) {
-  console.error("Usage: node scripts/load-test.js <serverUrl> [--duration <seconds>]");
-  console.error("Example: node scripts/load-test.js https://example.onrender.com --duration 180");
+const { serverUrls: rawServerUrls, durationSec, failover } = parseCliArgs(
+  process.argv.slice(2)
+);
+if (rawServerUrls.length === 0) {
+  console.error(
+    "Usage: node scripts/load-test.js <serverUrl1> [serverUrl2 ...] [--duration <seconds>] [--failover]"
+  );
+  console.error(
+    "Example: node scripts/load-test.js http://localhost:4001 http://localhost:4002 --duration 20"
+  );
   process.exit(1);
 }
 
@@ -86,18 +95,20 @@ function summarizeNumbers(values) {
 }
 
 async function main() {
-  const { originHttp, originWs } = normalizeUrls(rawServerUrl);
-  const startSeq = await fetchCurrentSeq(originHttp);
+  const targets = rawServerUrls.map(normalizeUrls);
+  const seqCandidates = await Promise.all(targets.map((t) => fetchCurrentSeq(t.originHttp)));
+  const startSeq = Math.max(...seqCandidates);
   const testStartMs = Date.now();
 
   console.log(
-    `Starting load test against ${originWs} (match="${MATCH_ID}", startSeq=${startSeq}, clients=${TOTAL_CLIENTS}, reconnecting=${RECONNECT_CLIENTS}${
+    `Starting load test against ${targets.map((t) => t.originWs).join(", ")} (match="${MATCH_ID}", startSeq=${startSeq}, clients=${TOTAL_CLIENTS}, reconnecting=${RECONNECT_CLIENTS}${
       DURATION_MS ? `, duration=${durationSec}s` : ""
-    })`
+    }${failover ? ", failover=enabled" : ""})`
   );
 
   const clientStates = Array.from({ length: TOTAL_CLIENTS }, (_, index) => ({
     id: index,
+    serverIdx: index % targets.length,
     willReconnect: index < RECONNECT_CLIENTS,
     reconnecting: false,
     reconnected: false,
@@ -109,6 +120,7 @@ async function main() {
     duplicates: 0,
     outOfOrder: 0,
     errors: 0,
+    failoverCount: 0,
     initialConnectStartMs: null,
     initialOpenedAtMs: null,
     initialConnectMs: null,
@@ -146,7 +158,8 @@ async function main() {
   }
 
   function openClient(client, sinceSeq, isReconnect = false) {
-    const url = `${originWs}/ws?matchId=${encodeURIComponent(MATCH_ID)}&since=${sinceSeq}`;
+    const target = targets[client.serverIdx];
+    const url = `${target.originWs}/ws?matchId=${encodeURIComponent(MATCH_ID)}&since=${sinceSeq}`;
     const connectStartMs = Date.now();
     if (isReconnect) {
       client.reconnectStartMs = connectStartMs;
@@ -182,9 +195,14 @@ async function main() {
         return;
       }
 
-      // Skip valid non-ball channel events (M4 leaderboard, M5 chat, M6 commentary)
+      // Skip valid non-ball channel events (M4 leaderboard, M5 chat, M6 commentary, G2 summary)
       // while validating they do not carry a ball seq.
-      if (msg?.type === "leaderboard" || msg?.type === "chat" || msg?.type === "commentary") {
+      if (
+        msg?.type === "leaderboard" ||
+        msg?.type === "chat" ||
+        msg?.type === "commentary" ||
+        msg?.type === "summary"
+      ) {
         if (msg.seq !== undefined) {
           client.errors += 1;
         }
@@ -248,13 +266,26 @@ async function main() {
     });
 
     ws.on("error", () => {
-      if (!testDone) {
+      if (!testDone && !failover) {
         client.errors += 1;
       }
     });
 
     ws.on("close", (code) => {
-      if (testDone || client.reconnecting) {
+      if (testDone || ws !== client.ws) {
+        return;
+      }
+      if (failover && targets.length > 1) {
+        client.failoverCount += 1;
+        client.serverIdx = (client.serverIdx + 1) % targets.length;
+        setTimeout(() => {
+          if (!testDone) {
+            openClient(client, client.lastSeq, true);
+          }
+        }, 150);
+        return;
+      }
+      if (client.reconnecting) {
         return;
       }
       if (code !== 1000 && code !== 1005) {
@@ -432,6 +463,7 @@ async function main() {
 
   console.log("\n=== WebSocket Load Test Report ===");
   console.log(`Elapsed:          ${Math.round((Date.now() - testStartMs) / 1000)} s`);
+  console.log(`Targets:          ${targets.map((t) => t.originWs).join(" | ")}`);
   console.log(`Clients:          ${TOTAL_CLIENTS} (${RECONNECT_CLIENTS} disconnected & reconnected)`);
   console.log(`Seq range:        ${startSeq + 1}..${endSeq} (${expectedSeqs.length} balls)`);
   console.log(`Timed out:        ${timedOut}`);

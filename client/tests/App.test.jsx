@@ -1060,54 +1060,31 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(chatInput.value).toBe("Typing mid-over...");
   });
 
-  it("renders Match Centre home cards, supports tap + Back + refresh, Playing XI tab, Win probability estimate, and completed match locking", async () => {
+  it("renders only demo on Match Centre, supports Playing XI & Win probability, and handles old saved links and stale PWA caches", async () => {
+    // Seed stale offline caches for removed matches plus valid demo cache.
+    localStorage.setItem(
+      "krikbuzz_offline_matches_v1",
+      JSON.stringify({
+        savedAt: "2026-12-26T10:00:00.000Z",
+        matches: [makeInitialMatch(), { ...makeInitialMatch(), id: "match2" }, { ...makeInitialMatch(), id: "demo-m1" }],
+      })
+    );
+    localStorage.setItem(
+      "krikbuzz_offline_match_v1_match2",
+      JSON.stringify({ match: { ...makeInitialMatch(), id: "match2" }, balls: [], savedAt: "2026-12-26T10:00:00.000Z" })
+    );
+    localStorage.setItem(
+      "krikbuzz_offline_match_v1_demo-m1",
+      JSON.stringify({ match: { ...makeInitialMatch(), id: "demo-m1" }, balls: [], savedAt: "2026-12-26T10:00:00.000Z" })
+    );
+
     window.history.replaceState(null, "", "/");
 
     const liveMatch = { ...makeInitialMatch(), matchNumber: 2 };
-    const completedMatch = {
-      ...makeInitialMatch(),
-      id: "demo-m1",
-      status: "completed",
-      matchNumber: 1,
-      innings: 2,
-      battingTeam: "Bengaluru Blaze",
-      bowlingTeam: "Mumbai Mavericks",
-      firstInningsScore: {
-        team: "Mumbai Mavericks",
-        shortName: "MMV",
-        runs: 140,
-        wickets: 6,
-        legalBalls: 120,
-        overs: "20.0",
-        runRate: 7,
-      },
-      inningsScores: [
-        { innings: 1, team: "Mumbai Mavericks", shortName: "MMV", runs: 140, wickets: 6, overs: "20.0" },
-        { innings: 2, team: "Bengaluru Blaze", shortName: "BBL", runs: 141, wickets: 4, overs: "18.2" },
-      ],
-      scorecard: { runs: 141, wickets: 4, legalBalls: 110, overs: "18.2", runRate: 7.69, target: 141 },
-      result: { winner: "Bengaluru Blaze", text: "Bengaluru Blaze won by 6 wickets" },
-      winProbability: {
-        label: "Win probability (estimate)",
-        teams: [
-          { name: "Mumbai Mavericks", shortName: "MMV", probability: 0 },
-          { name: "Bengaluru Blaze", shortName: "BBL", probability: 100 },
-        ],
-      },
-    };
 
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url) => {
-        if (url.includes("/api/matches/demo-m1/balls")) {
-          return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
-        }
-        if (url.includes("/api/matches/demo-m1/leaderboard")) {
-          return { ok: true, json: async () => ({ leaderboard: [] }) };
-        }
-        if (url.includes("/api/matches/demo-m1/chat")) {
-          return { ok: true, json: async () => ({ messages: [] }) };
-        }
         if (url.includes("/api/matches/demo/balls")) {
           return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
         }
@@ -1118,7 +1095,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
           return { ok: true, json: async () => ({ messages: [] }) };
         }
         if (url.includes("/api/matches")) {
-          return { ok: true, json: async () => ({ matches: [liveMatch, completedMatch] }) };
+          return { ok: true, json: async () => ({ matches: [liveMatch] }) };
         }
         return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
       })
@@ -1130,31 +1107,44 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       await Promise.resolve();
     });
 
-    // Home page shows live & completed match cards.
+    // Stale removed-match caches were purged from localStorage and only demo renders.
+    expect(localStorage.getItem("krikbuzz_offline_match_v1_match2")).toBeNull();
+    expect(localStorage.getItem("krikbuzz_offline_match_v1_demo-m1")).toBeNull();
     expect(screen.getByRole("heading", { name: "Match Centre" })).toBeInTheDocument();
-    expect(screen.getByText("Bengaluru Blaze won by 6 wickets")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Open match/i })).toHaveLength(1);
 
-    // Tap completed match card -> opens /matches/demo-m1.
-    const openBtns = screen.getAllByRole("button", { name: /Open match/i });
+    // Tap demo card -> opens /matches/demo with Playing XI and Win probability estimate.
     await act(async () => {
-      fireEvent.click(openBtns[1]);
+      fireEvent.click(screen.getByRole("button", { name: /Open match/i }));
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(window.location.pathname).toBe("/matches/demo-m1");
-    expect(screen.getByText(/Result: Bengaluru Blaze won by 6 wickets/i)).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/matches/demo");
     expect(screen.getByText(/Win probability \(estimate\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/predictions are closed/i)).toBeInTheDocument();
 
-    // Verify all 4 match tabs exist and Playing XI shows 11 players per team.
-    expect(screen.getByRole("tab", { name: "Live" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Scorecard" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Commentary" })).toBeInTheDocument();
     const xiTab = screen.getByRole("tab", { name: "Playing XI" });
     fireEvent.click(xiTab);
     const xiPanel = screen.getByRole("tabpanel", { name: "Playing XI" });
     expect(within(xiPanel).getAllByRole("listitem")).toHaveLength(22);
+
+    // Navigating to an old saved link (/matches/match2) shows clean unavailable screen with 1-click redirect to demo.
+    await act(async () => {
+      window.history.pushState({}, "", "/matches/match2");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("heading", { name: "Match not found" })).toBeInTheDocument();
+    expect(screen.getByText(/Only the live "demo" match is active/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Go to Live Demo Match/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(window.location.pathname).toBe("/matches/demo");
+    expect(screen.getByLabelText("Live scoreboard")).toBeInTheDocument();
 
     // Browser Back returns to Home page.
     await act(async () => {
