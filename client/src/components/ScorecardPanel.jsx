@@ -1,46 +1,14 @@
-export function ScorecardPanel({
-  match,
-  scorecardData,
-  loading = false,
-  error = "",
-  onRetry = null,
-}) {
-  if (loading && (!scorecardData || scorecardData.batters.length === 0)) {
-    return (
-      <div className="p-6 text-center text-sm text-slate-600" aria-busy="true">
-        Loading scorecard…
-      </div>
-    );
-  }
+import { useState } from "react";
 
-  if (error && (!scorecardData || scorecardData.batters.length === 0)) {
-    return (
-      <div role="alert" className="p-6 text-center">
-        <p className="text-sm font-medium text-rose-700">{error}</p>
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            Retry
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  if (!match || !scorecardData) {
-    return null;
-  }
-
+function InningsScorecardSection({ match, entry }) {
+  const { inningsNumber, battingTeam, bowlingTeam, scorecardData, isCurrent } = entry;
   const { batters, bowlers, extras, totalRuns, totalWickets, overs, runRate } =
     scorecardData;
 
   if (batters.length === 0 && bowlers.length === 0) {
     return (
-      <div className="p-6 text-center text-sm text-slate-600">
-        No balls bowled in Innings {match.innings} yet. Scorecard updates on the first ball.
+      <div className="p-5 text-center text-sm text-slate-600">
+        No balls bowled in Innings {inningsNumber} ({battingTeam}) yet. Scorecard updates on the first ball.
       </div>
     );
   }
@@ -53,12 +21,31 @@ export function ScorecardPanel({
   ].filter(Boolean);
 
   return (
-    <div aria-label="Innings scorecard" className="divide-y divide-slate-200">
+    <div className="divide-y divide-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 px-4 py-2.5 sm:px-5">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-[#0b1630] px-2 py-0.5 text-[11px] font-bold text-white">
+            Inn {inningsNumber}
+          </span>
+          <h3 className="text-xs font-bold tracking-wide text-slate-900 uppercase">
+            {battingTeam} vs {bowlingTeam}
+          </h3>
+          {isCurrent && (
+            <span className="rounded-full bg-[#a3e635] px-2 py-0.5 text-[10px] font-bold text-[#0b1630]">
+              Current
+            </span>
+          )}
+        </div>
+        <span className="text-xs font-bold text-slate-800 tabular-nums">
+          {totalRuns}/{totalWickets} ({overs} ov, RR {runRate.toFixed(2)})
+        </span>
+      </div>
+
       <div className="p-4 sm:px-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
-            {match.battingTeam} — Batting (Inn {match.innings})
-          </h3>
+          <h4 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+            {battingTeam} — Batting (Inn {inningsNumber})
+          </h4>
           <span className="text-xs font-semibold text-slate-600 tabular-nums">
             {totalRuns}/{totalWickets} ({overs} ov)
           </span>
@@ -67,7 +54,7 @@ export function ScorecardPanel({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <caption className="sr-only">
-              {match.battingTeam} batting scorecard for innings {match.innings}
+              {battingTeam} batting scorecard for innings {inningsNumber}
             </caption>
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
@@ -93,7 +80,7 @@ export function ScorecardPanel({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {batters.map((batter) => {
-                const isStriker = batter.name === match.striker && !batter.isOut;
+                const isStriker = isCurrent && batter.name === match.striker && !batter.isOut;
                 return (
                   <tr key={batter.name}>
                     <td className="max-w-[150px] py-2 pr-2 sm:max-w-none">
@@ -144,14 +131,14 @@ export function ScorecardPanel({
       </div>
 
       <div className="p-4 sm:px-5">
-        <h3 className="mb-3 text-xs font-bold tracking-wide text-slate-700 uppercase">
-          {match.bowlingTeam} — Bowling
-        </h3>
+        <h4 className="mb-3 text-xs font-bold tracking-wide text-slate-700 uppercase">
+          {bowlingTeam} — Bowling
+        </h4>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <caption className="sr-only">
-              {match.bowlingTeam} bowling figures for innings {match.innings}
+              {bowlingTeam} bowling figures for innings {inningsNumber}
             </caption>
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
@@ -180,7 +167,7 @@ export function ScorecardPanel({
                 <tr key={bowler.name}>
                   <td className="max-w-[150px] py-2 pr-2 font-semibold text-slate-900 break-words [overflow-wrap:anywhere] sm:max-w-none">
                     {bowler.name}
-                    {bowler.name === match.bowler && (
+                    {isCurrent && bowler.name === match.bowler && (
                       <>
                         {" *"}
                         <span className="sr-only"> (current bowler)</span>
@@ -208,6 +195,118 @@ export function ScorecardPanel({
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function ScorecardPanel({
+  match,
+  scorecardData,
+  inningsScorecards = null,
+  loading = false,
+  error = "",
+  onRetry = null,
+}) {
+  const [selectedInnings, setSelectedInnings] = useState("all");
+
+  const entries =
+    Array.isArray(inningsScorecards) && inningsScorecards.length > 0
+      ? inningsScorecards
+      : match && scorecardData
+        ? [
+            {
+              inningsNumber: match.innings,
+              battingTeam: match.battingTeam,
+              bowlingTeam: match.bowlingTeam,
+              scorecardData,
+              isCurrent: true,
+            },
+          ]
+        : [];
+
+  const hasAnyBalls = entries.some(
+    (e) =>
+      (e.scorecardData?.batters?.length || 0) > 0 ||
+      (e.scorecardData?.bowlers?.length || 0) > 0
+  );
+
+  if (loading && !hasAnyBalls) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-600" aria-busy="true">
+        Loading scorecard…
+      </div>
+    );
+  }
+
+  if (error && !hasAnyBalls) {
+    return (
+      <div role="alert" className="p-6 text-center">
+        <p className="text-sm font-medium text-rose-700">{error}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!match || entries.length === 0) {
+    return null;
+  }
+
+  if (!hasAnyBalls) {
+    return (
+      <div className="p-6 text-center text-sm text-slate-600">
+        No balls bowled in Innings {match.innings} yet. Scorecard updates on the first ball.
+      </div>
+    );
+  }
+
+  const visibleEntries =
+    selectedInnings === "all" || entries.length === 1
+      ? entries
+      : entries.filter((e) => e.inningsNumber === selectedInnings);
+
+  return (
+    <div aria-label="Innings scorecard" className="divide-y divide-slate-200">
+      {entries.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 sm:px-5">
+          <span className="mr-1 text-[11px] font-semibold text-slate-600">Show:</span>
+          {[
+            { id: "all", label: "Both innings" },
+            ...entries.map((e) => ({
+              id: e.inningsNumber,
+              label: `${e.inningsNumber === 1 ? "1st" : "2nd"} Innings`,
+            })),
+          ].map((opt) => {
+            const active = selectedInnings === opt.id;
+            return (
+              <button
+                key={String(opt.id)}
+                type="button"
+                onClick={() => setSelectedInnings(opt.id)}
+                aria-pressed={active}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  active
+                    ? "bg-[#0b1630] text-white"
+                    : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {visibleEntries.map((entry) => (
+        <InningsScorecardSection key={entry.inningsNumber} match={match} entry={entry} />
+      ))}
     </div>
   );
 }

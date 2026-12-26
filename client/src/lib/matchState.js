@@ -4,6 +4,7 @@ const BALLS_PER_OVER = 6;
 const MAX_OVERS = 20;
 const BUCKETS = ["0-5", "6-10", "11+"];
 export const MAX_FEED_BALLS = 150;
+export const MAX_MATCH_BALLS = 350;
 export const MAX_INNINGS_LEGAL_BALLS = MAX_OVERS * BALLS_PER_OVER;
 
 export function formatOvers(legalBalls) {
@@ -42,6 +43,16 @@ function filterInningsBalls(balls, match) {
     .sort((a, b) => a.seq - b.seq);
 }
 
+function filterMatchBalls(balls, match) {
+  if (!match) {
+    return [];
+  }
+  return balls
+    .filter((b) => b.matchNumber === match.matchNumber)
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-MAX_MATCH_BALLS);
+}
+
 export function matchReducer(state, action) {
   if (action.type === "INIT_MATCH") {
     const initialMatch = action.match ?? null;
@@ -53,6 +64,7 @@ export function matchReducer(state, action) {
         match: null,
         balls: sortedDesc.slice(0, MAX_FEED_BALLS),
         inningsBalls: [],
+        matchBalls: [],
       };
     }
 
@@ -63,16 +75,24 @@ export function matchReducer(state, action) {
     let nextMatch = initialMatch;
     let nextBalls = baseSortedDesc.slice(0, MAX_FEED_BALLS);
     let nextInningsBalls = filterInningsBalls(baseBalls, initialMatch);
+    let nextMatchBalls = filterMatchBalls(baseBalls, initialMatch);
 
     // If /balls returned newer balls than /matches, apply them ascending.
     const newerBalls = rawBalls
       .filter((b) => b.seq > baseSeq)
       .sort((a, b) => a.seq - b.seq);
     for (const ball of newerBalls) {
-      const res = applyBallToMatch(nextMatch, nextBalls, ball, nextInningsBalls);
+      const res = applyBallToMatch(
+        nextMatch,
+        nextBalls,
+        ball,
+        nextInningsBalls,
+        nextMatchBalls
+      );
       nextMatch = res.match;
       nextBalls = res.balls;
       nextInningsBalls = res.inningsBalls;
+      nextMatchBalls = res.matchBalls;
     }
 
     if (nextMatch && !nextMatch.winProbability) {
@@ -86,14 +106,20 @@ export function matchReducer(state, action) {
       match: nextMatch,
       balls: nextBalls,
       inningsBalls: nextInningsBalls,
+      matchBalls: nextMatchBalls,
     };
   }
 
   if (action.type === "MERGE_BALLS") {
     const incoming = Array.isArray(action.balls) ? action.balls : [];
     const bySeq = new Map();
-    for (const b of state.balls) {
+    for (const b of state.matchBalls || []) {
       bySeq.set(b.seq, b);
+    }
+    for (const b of state.balls) {
+      if (!bySeq.has(b.seq)) {
+        bySeq.set(b.seq, b);
+      }
     }
     for (const b of incoming) {
       const existing = bySeq.get(b.seq);
@@ -119,21 +145,30 @@ export function matchReducer(state, action) {
       ),
       state.match
     );
+    let nextMatchBalls = filterMatchBalls(baseBalls, state.match);
 
     const newerBalls = allSortedDesc
       .filter((b) => b.seq > baseSeq)
       .sort((a, b) => a.seq - b.seq);
     for (const ball of newerBalls) {
-      const res = applyBallToMatch(nextMatch, nextBalls, ball, nextInningsBalls);
+      const res = applyBallToMatch(
+        nextMatch,
+        nextBalls,
+        ball,
+        nextInningsBalls,
+        nextMatchBalls
+      );
       nextMatch = res.match;
       nextBalls = res.balls;
       nextInningsBalls = res.inningsBalls;
+      nextMatchBalls = res.matchBalls;
     }
 
     return {
       match: nextMatch,
       balls: nextBalls,
       inningsBalls: nextInningsBalls,
+      matchBalls: nextMatchBalls,
     };
   }
 
@@ -142,7 +177,8 @@ export function matchReducer(state, action) {
       state.match,
       state.balls,
       action.ball,
-      state.inningsBalls
+      state.inningsBalls,
+      state.matchBalls
     );
     if (!res.applied) {
       return state;
@@ -151,6 +187,7 @@ export function matchReducer(state, action) {
       match: res.match,
       balls: res.balls,
       inningsBalls: res.inningsBalls,
+      matchBalls: res.matchBalls,
     };
   }
 
@@ -160,7 +197,7 @@ export function matchReducer(state, action) {
       return state;
     }
     const patch = (list) =>
-      list.map((b) =>
+      (list || []).map((b) =>
         b.seq === ballSeq
           ? {
               ...b,
@@ -184,6 +221,7 @@ export function matchReducer(state, action) {
           : state.match,
       balls: patch(state.balls),
       inningsBalls: patch(state.inningsBalls),
+      matchBalls: patch(state.matchBalls),
     };
   }
 
@@ -194,13 +232,15 @@ export function applyBallToMatch(
   match,
   currentBalls,
   ball,
-  currentInningsBalls = []
+  currentInningsBalls = [],
+  currentMatchBalls = currentInningsBalls
 ) {
   if (!match || match.status === "completed" || !ball || typeof ball.seq !== "number") {
     return {
       match,
       balls: currentBalls,
       inningsBalls: currentInningsBalls,
+      matchBalls: currentMatchBalls,
       applied: false,
     };
   }
@@ -215,6 +255,7 @@ export function applyBallToMatch(
       match,
       balls: currentBalls,
       inningsBalls: currentInningsBalls,
+      matchBalls: currentMatchBalls,
       applied: false,
     };
   }
@@ -293,10 +334,17 @@ export function applyBallToMatch(
     ? [ball]
     : [...currentInningsBalls, ball].sort((a, b) => a.seq - b.seq);
 
+  const isNewMatch = ball.matchNumber !== match.matchNumber;
+  const baseMatchBalls = isNewMatch ? [] : currentMatchBalls || [];
+  const nextMatchBalls = [...baseMatchBalls, ball]
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-MAX_MATCH_BALLS);
+
   return {
     match: updatedMatch,
     balls: nextBalls,
     inningsBalls: nextInningsBalls,
+    matchBalls: nextMatchBalls,
     applied: true,
   };
 }

@@ -32,6 +32,7 @@ import {
   buildScorecardFromBalls,
   evaluatePredictionFromBalls,
   getOpenTarget,
+  getTeamsForInnings,
   matchReducer,
 } from "./lib/matchState.js";
 import {
@@ -106,8 +107,9 @@ export default function App() {
     match: null,
     balls: [],
     inningsBalls: [],
+    matchBalls: [],
   });
-  const { match, balls, inningsBalls } = matchState;
+  const { match, balls, inningsBalls, matchBalls } = matchState;
 
   const [loading, setLoading] = useState(true);
   const [slowWakeup, setSlowWakeup] = useState(false);
@@ -528,12 +530,15 @@ export default function App() {
       !browserOffline &&
       !showingOfflineCache
     ) {
-      const savedAt = saveOfflineMatchSnapshot(activeMatchId, { match, balls });
+      const savedAt = saveOfflineMatchSnapshot(activeMatchId, {
+        match,
+        balls: matchBalls && matchBalls.length > 0 ? matchBalls : balls,
+      });
       if (savedAt) {
         setLastSavedAt(savedAt);
       }
     }
-  }, [route.view, activeMatchId, match, balls, browserOffline, showingOfflineCache]);
+  }, [route.view, activeMatchId, match, balls, matchBalls, browserOffline, showingOfflineCache]);
 
   const syncMissedBalls = useCallback(async () => {
     if (!activeMatchId) return;
@@ -705,6 +710,34 @@ export default function App() {
     () => buildScorecardFromBalls(inningsBalls, match),
     [inningsBalls, match]
   );
+
+  const inningsScorecards = useMemo(() => {
+    if (!match) {
+      return [];
+    }
+    const sourceBalls = (matchBalls && matchBalls.length > 0 ? matchBalls : balls).filter(
+      (b) => b.matchNumber === match.matchNumber
+    );
+    const hasSecondInnings =
+      match.innings === 2 || sourceBalls.some((b) => b.innings === 2);
+    const inningsList = hasSecondInnings ? [1, 2] : [match.innings || 1];
+
+    return inningsList.map((inn) => {
+      const innBalls = sourceBalls.filter((b) => b.innings === inn);
+      const { battingTeam, bowlingTeam } = getTeamsForInnings(
+        match.teams,
+        match.matchNumber,
+        inn
+      );
+      return {
+        inningsNumber: inn,
+        battingTeam,
+        bowlingTeam,
+        scorecardData: buildScorecardFromBalls(innBalls),
+        isCurrent: inn === match.innings && match.status !== "completed",
+      };
+    });
+  }, [match, matchBalls, balls]);
 
   const activeMatchSummaries = useMemo(() => {
     if (!match?.matchNumber) {
@@ -1336,6 +1369,7 @@ export default function App() {
                           <ScorecardPanel
                             match={match}
                             scorecardData={scorecardData}
+                            inningsScorecards={inningsScorecards}
                             loading={ballsLoading}
                             error={ballsError}
                             onRetry={loadBallsOnly}

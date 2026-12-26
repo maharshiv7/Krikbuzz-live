@@ -1,7 +1,7 @@
 export const ALLOWED_MATCH_ID = "demo";
 const OFFLINE_MATCHES_KEY = "krikbuzz_offline_matches_v1";
 const OFFLINE_MATCH_PREFIX = "krikbuzz_offline_match_v1_";
-const MAX_CACHED_BALLS = 150;
+const MAX_CACHED_BALLS = 350;
 
 export function purgeRemovedMatchCaches() {
   try {
