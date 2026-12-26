@@ -45,7 +45,7 @@ import {
 } from "./lib/offlineCache.js";
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
-const TABS = ["live", "scorecard", "commentary", "playing-xi"];
+const TABS = ["live", "scorecard", "commentary", "playing-xi", "leaderboard"];
 const SLOW_WAKEUP_DELAY_MS = 3500;
 
 function parseRoute(pathname = "/") {
@@ -948,6 +948,36 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("leaderboard");
+                if (route.view !== "match") {
+                  navigate(`/matches/${ALLOWED_MATCH_ID}`);
+                } else {
+                  setTimeout(() => {
+                    document.getElementById("match-details")?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    });
+                  }, 50);
+                }
+              }}
+              aria-label="View prediction leaderboard"
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:px-3 ${
+                route.view === "match" && activeTab === "leaderboard"
+                  ? "border-[#a3e635] bg-[#a3e635]/15 text-[#a3e635]"
+                  : "border-slate-500 text-slate-100 hover:bg-white/10"
+              }`}
+            >
+              <span aria-hidden="true">🏆</span>
+              <span className="hidden sm:inline">Leaderboard</span>
+              {leaderboard.length > 0 && (
+                <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                  {leaderboard.length}
+                </span>
+              )}
+            </button>
             {user ? (
               <>
                 {user.role === "admin" && (
@@ -1169,17 +1199,35 @@ export default function App() {
                     { href: "#scoreboard", label: "Scoreboard" },
                     { href: "#match-details", label: "Match tabs" },
                     { href: "#predict-panel", label: "Predict" },
+                    { id: "leaderboard", label: "Leaderboard" },
                     { href: "#ask-panel", label: "Ask" },
                     { href: "#chat-panel", label: "Chat" },
-                  ].map((link) => (
-                    <a
-                      key={link.href}
-                      href={link.href}
-                      className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
-                    >
-                      {link.label}
-                    </a>
-                  ))}
+                  ].map((link) =>
+                    link.id ? (
+                      <button
+                        key={link.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(link.id);
+                          document.getElementById("match-details")?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          });
+                        }}
+                        className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
+                      >
+                        {link.label}
+                      </button>
+                    ) : (
+                      <a
+                        key={link.href}
+                        href={link.href}
+                        className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-50"
+                      >
+                        {link.label}
+                      </a>
+                    )
+                  )}
                 </nav>
 
                 <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_350px]">
@@ -1216,6 +1264,13 @@ export default function App() {
                           { id: "scorecard", label: "Scorecard" },
                           { id: "commentary", label: "Commentary" },
                           { id: "playing-xi", label: "Playing XI" },
+                          {
+                            id: "leaderboard",
+                            label:
+                              leaderboard.length > 0
+                                ? `Leaderboard (${leaderboard.length})`
+                                : "Leaderboard",
+                          },
                         ].map((tab) => {
                           const selected = activeTab === tab.id;
                           return (
@@ -1248,45 +1303,27 @@ export default function App() {
                           id="panel-live"
                           role="tabpanel"
                           aria-labelledby="tab-live"
-                          className="divide-y divide-slate-200"
                         >
-                          <div>
-                            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 sm:px-5">
-                              <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
-                                Recent deliveries
-                              </h3>
-                              {balls.length > 8 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab("commentary")}
-                                  className="text-xs font-semibold text-blue-700 hover:underline"
-                                >
-                                  Full commentary ({balls.length}) →
-                                </button>
-                              )}
-                            </div>
-                            <BallFeed
-                              balls={balls.slice(0, 8)}
-                              loading={ballsLoading}
-                              error={ballsError}
-                              onRetry={loadBallsOnly}
-                            />
+                          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 sm:px-5">
+                            <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                              Recent deliveries
+                            </h3>
+                            {balls.length > 8 && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("commentary")}
+                                className="text-xs font-semibold text-blue-700 hover:underline"
+                              >
+                                Full commentary ({balls.length}) →
+                              </button>
+                            )}
                           </div>
-
-                          <div>
-                            <div className="border-b border-slate-100 px-4 py-2.5 sm:px-5">
-                              <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
-                                Prediction Leaderboard ({leaderboard.length})
-                              </h3>
-                            </div>
-                            <LeaderboardPanel
-                              leaderboard={leaderboard}
-                              currentUserId={user?.id}
-                              loading={leaderboardLoading}
-                              error={leaderboardError}
-                              onRetry={loadLeaderboardOnly}
-                            />
-                          </div>
+                          <BallFeed
+                            balls={balls.slice(0, 8)}
+                            loading={ballsLoading}
+                            error={ballsError}
+                            onRetry={loadBallsOnly}
+                          />
                         </div>
                       )}
 
@@ -1328,6 +1365,27 @@ export default function App() {
                           aria-labelledby="tab-playing-xi"
                         >
                           <PlayingXiPanel match={match} />
+                        </div>
+                      )}
+
+                      {activeTab === "leaderboard" && (
+                        <div
+                          id="panel-leaderboard"
+                          role="tabpanel"
+                          aria-labelledby="tab-leaderboard"
+                        >
+                          <div className="border-b border-slate-100 px-4 py-2.5 sm:px-5">
+                            <h3 className="text-xs font-bold tracking-wide text-slate-700 uppercase">
+                              Prediction Leaderboard ({leaderboard.length})
+                            </h3>
+                          </div>
+                          <LeaderboardPanel
+                            leaderboard={leaderboard}
+                            currentUserId={user?.id}
+                            loading={leaderboardLoading}
+                            error={leaderboardError}
+                            onRetry={loadLeaderboardOnly}
+                          />
                         </div>
                       )}
                     </section>
