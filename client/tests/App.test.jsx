@@ -40,8 +40,8 @@ function makeInitialMatch() {
     status: "live",
     teams: [
       {
-        name: "Mumbai Mavericks",
-        shortName: "MMV",
+        name: "Mumbai ke Maharathi",
+        shortName: "MM",
         players: [
           "Aarav Kulkarni",
           "Rohan Deshmukh",
@@ -57,8 +57,8 @@ function makeInitialMatch() {
         ],
       },
       {
-        name: "Bengaluru Blaze",
-        shortName: "BBL",
+        name: "Bangalore Blasters",
+        shortName: "BB",
         players: [
           "Ishaan Verma",
           "Tanmay Gowda",
@@ -76,8 +76,8 @@ function makeInitialMatch() {
     ],
     matchNumber: 1,
     innings: 1,
-    battingTeam: "Mumbai Mavericks",
-    bowlingTeam: "Bengaluru Blaze",
+    battingTeam: "Mumbai ke Maharathi",
+    bowlingTeam: "Bangalore Blasters",
     striker: "Aarav Kulkarni",
     nonStriker: "Rohan Deshmukh",
     bowler: "Samarth Hegde",
@@ -1299,10 +1299,10 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
       matchId: "demo",
       matchNumber: 1,
       innings: 1,
-      battingTeam: "Mumbai Mavericks",
-      bowlingTeam: "Bengaluru Blaze",
+      battingTeam: "Mumbai ke Maharathi",
+      bowlingTeam: "Bangalore Blasters",
       endReason: "all_out",
-      headline: "Mumbai Mavericks all out for 120 (16.2 ov)",
+      headline: "Mumbai ke Maharathi all out for 120 (16.2 ov)",
       highlights: [
         "Aarav Kulkarni top-scored with 48 off 31 balls.",
         "Samarth Hegde claimed 3/22 in 4.0 overs.",
@@ -1344,7 +1344,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
     expect(screen.getByLabelText("Live scoreboard")).toHaveTextContent("12/1");
     const summarySection = screen.getByLabelText("Innings summary");
     expect(summarySection).toHaveTextContent("AI summary");
-    expect(summarySection).toHaveTextContent("Mumbai Mavericks all out for 120 (16.2 ov)");
+    expect(summarySection).toHaveTextContent("Mumbai ke Maharathi all out for 120 (16.2 ov)");
     expect(within(summarySection).getAllByRole("listitem")).toHaveLength(3);
 
     // Sending duplicate WS summary id does not duplicate the card; a new innings summary appends cleanly.
@@ -1357,7 +1357,7 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
         id: "sum-2",
         innings: 2,
         endReason: "target_reached",
-        headline: "Bengaluru Blaze chased 121, finishing 122/4 (15.1 ov)",
+        headline: "Bangalore Blasters chased 121, finishing 122/4 (15.1 ov)",
         source: "template",
       });
     });

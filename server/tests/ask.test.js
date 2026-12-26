@@ -380,8 +380,8 @@ describe("Ask the match API", () => {
       intent: "best_bowler",
       matchNumber: 1,
       innings: 1,
-      battingTeam: "Mumbai Mavericks",
-      bowlingTeam: "Bengaluru Blaze",
+      battingTeam: "Mumbai ke Maharathi",
+      bowlingTeam: "Bangalore Blasters",
       inningsBalls: balls,
     });
     expect(bestBowlerZeroWickets).toMatch(/no wickets taken yet/i);

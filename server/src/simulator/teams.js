@@ -2,8 +2,8 @@ export const DEMO_MATCH_ID = "demo";
 
 export const DEMO_TEAMS = [
   {
-    name: "Mumbai Mavericks",
-    shortName: "MMV",
+    name: "Mumbai ke Maharathi",
+    shortName: "MM",
     players: [
       "Aarav Kulkarni",
       "Rohan Deshmukh",
@@ -27,8 +27,8 @@ export const DEMO_TEAMS = [
     ],
   },
   {
-    name: "Bengaluru Blaze",
-    shortName: "BBL",
+    name: "Bangalore Blasters",
+    shortName: "BB",
     players: [
       "Ishaan Verma",
       "Tanmay Gowda",

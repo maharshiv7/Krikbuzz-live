@@ -60,7 +60,7 @@ describe("chat moderation and validation", () => {
   it("falls back to allowing word-list-clean messages and logs when LLM fails or times out", async () => {
     const logger = { warn: vi.fn() };
 
-    const failing = await moderateChatMessage("Go Mumbai Mavericks!", {
+    const failing = await moderateChatMessage("Go Mumbai ke Maharathi!", {
       llmModerate: async () => {
         throw new Error("503 upstream failure");
       },
