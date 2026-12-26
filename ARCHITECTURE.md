@@ -169,7 +169,20 @@ All LLM features route through [llmClient.js](file:///d:/Maharshi/hack____/krikb
 
 ---
 
-## 9. Scaling Considerations (At 100,000 Fans)
+## 9. Key Architectural Trade-Offs
+
+| Decision | Chosen Approach | Trade-Off / Why |
+| :--- | :--- | :--- |
+| **Single Simulator Coordination** | MongoDB TTL lease (`SimulatorLock`, 2.2s lease) | Zero extra infrastructure (`ZooKeeper`/`etcd`) needed on Render free tier; brief <=2.2s pause on hard crash before another instance takes over. |
+| **Horizontal Scaling (`G1`)** | Optional `REDIS_URL` Pub/Sub + MongoDB polling fallback | Works identically on 1 free Render instance without Redis, yet scales across multi-node WS servers with seq-gap healing when `REDIS_URL` is set. |
+| **WS Replay Storage** | 200-ball per-instance memory cache + Atlas fallback | Eliminates repeated DB queries on simultaneous 50-client connects; cold `since=0` older than 200 balls hits MongoDB. |
+| **Prediction Lock Atomicity** | Shared in-memory promise queue (`MatchSimulator._queue`) + unique MongoDB index | Prevents concurrent ball/prediction races without distributed 2-phase locks; assumes all mutations route through the queue on the lease owner. |
+| **AI Hallucination Control** | Server-computed stats + JSON-only intent / strict output validators + template fallback | Gives grounded zero-hallucination numbers; sacrifices open-ended conversational prose outside the 11 supported cricket intents. |
+| **Web Push Transport & Safety** | `web-push` VAPID + `TTL: 60` + browser host allowlist (`fcm` / `apple` / `mozilla` / `windows`) | Blocks SSRF and stale post-restart alerts; requires iOS Safari users to install the PWA to Home Screen first. |
+
+---
+
+## 10. Scaling Considerations (At 100,000 Fans)
 
 1. **WebSocket Edge Fan-Out:** A single Node process hits OS file-descriptor limits and TLS CPU saturation well before 100k concurrent sockets. Horizontal WS pods behind a sticky-free L4/L7 load balancer connected via `RedisBus` scale connections horizontally.
 2. **Rate-Limit Hot Documents:** Under heavy fan bursts, MongoDB sliding-window `findOneAndUpdate` on `ChatRateLimit` / `AskRateLimit` becomes write-bound; moving counters to Redis Lua scripts / `INCR` + `EXPIRE` removes Atlas write pressure.

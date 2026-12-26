@@ -102,6 +102,29 @@ Optional / Integrations:
 ### Client (`client/.env`)
 - `VITE_API_URL`
 
+## Test Logins
+
+- **Fan Account (Self-Serve):** Any fan can register instantly via **Sign up** in the UI (or `POST /api/auth/signup`) using any name, email, and password (8–72 UTF-8 bytes) — no invite required. Predictions and Fan Chat unlock immediately after signing in.
+- **Admin Account (`Bowl a ball` / `/simulate`):** Seeded idempotently on server startup from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `server/.env` / Render Environment Variables. *(Real admin credentials are never committed to Git or `README.md`.)*
+
+## Feature Status
+
+| Area | Status | Notes |
+| :--- | :--- | :--- |
+| Auth, JWT & RBAC (`fan` vs `admin`) | Implemented | Normalized email, bcryptjs, 72-byte check, 401/403 enforcement |
+| Live T20 Simulator & Distributed Lease | Implemented | Single-writer `SimulatorLock`, `2.5s` loop, monotonic `seq`, match `"demo"` |
+| WebSocket Replay-Then-Live & Recent Cache | Implemented | 200-ball cache + MongoDB fallback, buffer-before-query, slow-client drop |
+| Over Predictions & Live Leaderboard | Implemented | Atomic lock queue, unique index, +10/+3 scoring, voiding, restart recovery |
+| Real-Time Fan Chat & Moderation | Implemented | Atomic 5 msg / 10s rate limit, EN/HI/GU word list + 1.5s LLM check, optimistic UI |
+| AI Commentary, Ask the Match & Daily Quota | Implemented | Non-blocking, validator + template fallback, 11 grounded intents, quota reserve |
+| Match Centre, Scorecard, XI & Win % | Implemented | Both-innings scorecard, Manhattan chart, P'ship, Playing XI, deterministic win % |
+| Responsive UI & Accessibility (M7) | Implemented | Mobile-first `360px`–`1280px`, keyboard roving tabs, dialog focus management |
+| Multi-Instance Redis Pub/Sub Scaling (`G1`) | Implemented | Optional `REDIS_URL`, seq-gap DB healing, automatic DB polling fallback |
+| AI 3-Highlight Innings Summary (`G2`) | Implemented | Triggered on `inningsEnded`, exact fact validation, unique index + recovery |
+| Offline PWA Scorecard | Implemented | Manifest, icons, cache-busting SW, offline indicator, reconnect sync |
+| Web Push Wicket Alerts | Implemented | `web-push` + VAPID, 60s TTL, endpoint allowlist, iOS Home Screen prompt, logout cleanup |
+| Voice Ask (Optional) | Not implemented | Out of scope for current release |
+
 ## Reconnect Replay (No Gaps, No Duplicates)
 
 1. Every delivery gets a monotonically increasing integer `seq` on match `"demo"` (unique index on `(matchId, seq)` in MongoDB; `matchNumber` increments forever across match loops, and `innings` is strictly `1` or `2`).
@@ -121,7 +144,7 @@ Optional / Integrations:
   - Invalid outputs or quota exhaustion cleanly fall back to deterministic `buildTemplateCommentary(ball)` tagged `commentarySource: "template"`.
 - **Ask the Match (`AskService`):**
   - Untrusted fan text is checked first by `isRefusableQuestion()` (blocking prompt injections, future predictions, and unrelated/untracked topics like weather, toss, or external players).
-  - The LLM only returns a fixed JSON intent from 9 allowed queries (`score`, `top_scorer`, `best_bowler`, `player_stats`, `fours`, `sixes`, `target`, `required_rate`, `last_over`) or `refuse`. It **never generates numbers or prose answers**.
+  - The LLM only returns a fixed JSON intent from 11 allowed queries (`score`, `top_scorer`, `best_bowler`, `top_performers`, `player_stats`, `fours`, `sixes`, `target`, `required_rate`, `last_over`, `win_probability`) or `refuse`. It **never generates numbers or prose answers**.
   - Code loads the stored deliveries for the target match/innings from MongoDB, computes every figure deterministically, handles ties and empty states, and formats the response. Deterministic intent matching also handles common questions if the LLM fails, times out, or conservatively refuses.
 - **AI Innings Summary (`InningsSummaryService`):**
   - Triggers asynchronously on the bowling instance after an innings ends (`all_out`, `overs_completed`, or `target_reached`) and enforces one summary per `(matchId, matchNumber, innings)` via a unique index, recovering missing summaries on restart.
@@ -165,3 +188,17 @@ npm run build
 - **LLM Moderation Timeout Budget:** Chat moderation enforces a ~1.5 s combined timeout across primary and fallback LLMs. If both time out or fail, word-list-clean messages are allowed (`source: "llm_fallback"`) and logged so chat remains responsive.
 - **Cold Starts on Free Hosting:** Render free instances spin down when idle, causing an initial 20–45 second wake-up delay on the first API request (explained in the UI loading banner).
 - **Single-Match Simulation & Optional Scope:** Only match `"demo"` is active (`GET /api/matches` returns only `"demo"` and unknown match IDs return `404`). **G1** (2-instance Redis pub/sub scaling when `REDIS_URL` is configured), **G2** (AI 3-highlight innings summaries), **Offline PWA Scorecard**, and **Web Push Wicket Alerts** (sent by the active bowling instance with 60s TTL, stored data only, no old alerts on restart, expired subscription cleanup, logout device cleanup, and iOS Home Screen guidance) are implemented; voice Ask is not implemented.
+
+## AI Usage Log
+
+### Development Assistance
+- **AI Coding Assistant:** Used Antigravity / Gemini for scaffolding Express routes, Mongoose schemas, React/Tailwind components, load-test diagnostics, documentation (`README.md`, `ARCHITECTURE.md`), and Vitest test suites.
+- **Human Review & Verification:** Every requirement, security rule (JWT, RBAC, Push endpoint allowlists, secret scanning), database index, and UI flow was reviewed against tests (Vitest + Supertest + React Testing Library) and live Render/Vercel checks.
+
+### Runtime AI Models & Safeguards
+- **Primary / Fallback LLMs:** Groq (`GROQ_MODEL`, fast low-latency default) with automatic fallback to Gemini (`GEMINI_MODEL`) via native REST `fetch` in `server/src/ai/llmClient.js`.
+- **Where Runtime AI Is Used:**
+  1. **Chat Moderation (`moderation.js`):** Checks word-list-clean messages within a ~1.5s budget to distinguish harmless cricket banter (*"he killed that bowler"*) from real abuse across English, Hindi, and Gujarati.
+  2. **Ball Commentary (`commentaryService.js`):** Phrases 1-line ball commentary asynchronously after ball broadcast, only while watchers exist, verified by `validateCommentaryLine()` against fabricated stats.
+  3. **Ask the Match (`askService.js`):** Classifies natural fan questions into 1 of 11 fixed queries (or `refuse`); server code computes all numbers from stored balls.
+  4. **Innings Summaries (`inningsSummaryService.js`):** Phrases 3 server-selected innings highlights, validated strictly for exact runs, wickets, overs, and player names before persistence.
