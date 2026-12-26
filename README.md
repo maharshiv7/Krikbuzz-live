@@ -28,6 +28,7 @@ Real-time mobile-first cricket match centre with live WebSocket ball-by-ball upd
 |  - Chat Moderation & Rate Limiter (5 msgs / 10s atomic update)    |
 |  - AI Commentary, Ask & Innings Summaries (Groq / Gemini fallback)  |
 |  - Offline PWA Scorecard (Manifest, Icons & Cache-Busting SW)      |
+|  - Web Push Wicket Alerts (web-push + VAPID, 60s TTL)             |
 |  - Optional Redis Pub/Sub Hub (multi-instance fan-out + healing)  |
 +----------------+----------------+---------------+-----------------+
                  |                |               |
@@ -52,6 +53,8 @@ Real-time mobile-first cricket match centre with live WebSocket ball-by-ball upd
 cd server
 npm install
 cp .env.example .env
+# Generate VAPID keys for Web Push wicket alerts (optional, recommended):
+npx web-push generate-vapid-keys
 # Fill in your values in server/.env (optionally set REDIS_URL=redis://127.0.0.1:6379)
 npm run dev
 ```
@@ -92,6 +95,9 @@ Optional / Integrations:
 - `TEST_MONGODB_URI`
 - `TEST_DB_NAME`
 - `REDIS_URL` (optional; enables multi-instance Redis pub/sub scaling)
+- `VAPID_PUBLIC_KEY` (optional; enables Web Push wicket alerts)
+- `VAPID_PRIVATE_KEY` (server-only; never exposed to clients)
+- `VAPID_SUBJECT` (defaults to `mailto:admin@krikbuzz.live`)
 
 ### Client (`client/.env`)
 - `VITE_API_URL`
@@ -158,4 +164,4 @@ npm run build
 - **Free AI Quota & Template Commentary:** `QuotaManager` enforces a daily cap (`LLM_DAILY_LIMIT`) and reserves budget for chat moderation and Ask so live commentary cannot exhaust it. When free-tier Groq/Gemini rate limits are hit or daily commentary quota runs out, balls automatically use deterministic template commentary (`commentarySource: "template"`).
 - **LLM Moderation Timeout Budget:** Chat moderation enforces a ~1.5 s combined timeout across primary and fallback LLMs. If both time out or fail, word-list-clean messages are allowed (`source: "llm_fallback"`) and logged so chat remains responsive.
 - **Cold Starts on Free Hosting:** Render free instances spin down when idle, causing an initial 20–45 second wake-up delay on the first API request (explained in the UI loading banner).
-- **Single-Match Simulation & Optional Scope:** Only match `"demo"` is active (`GET /api/matches` returns only `"demo"` and unknown match IDs return `404`). **G1** (2-instance Redis pub/sub scaling when `REDIS_URL` is configured), **G2** (AI 3-highlight innings summaries), and **Bonus** Offline PWA Scorecard are implemented; push notifications and voice Ask are not implemented.
+- **Single-Match Simulation & Optional Scope:** Only match `"demo"` is active (`GET /api/matches` returns only `"demo"` and unknown match IDs return `404`). **G1** (2-instance Redis pub/sub scaling when `REDIS_URL` is configured), **G2** (AI 3-highlight innings summaries), **Offline PWA Scorecard**, and **Web Push Wicket Alerts** (sent by the active bowling instance with 60s TTL, stored data only, no old alerts on restart, expired subscription cleanup, logout device cleanup, and iOS Home Screen guidance) are implemented; voice Ask is not implemented.

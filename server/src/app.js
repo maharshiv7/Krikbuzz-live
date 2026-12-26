@@ -4,6 +4,7 @@ import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createMatchesRouter } from "./routes/matches.js";
+import { createPushRouter } from "./routes/push.js";
 
 function createCorsMiddleware(corsOrigins = []) {
   if (!corsOrigins || corsOrigins.length === 0) {
@@ -36,6 +37,7 @@ export function createApp({
   chatService = null,
   askService = null,
   summaryService = null,
+  pushService = null,
   corsOrigins = [],
 }) {
   if (!jwtSecret || typeof jwtSecret !== "string") {
@@ -50,6 +52,7 @@ export function createApp({
 
   app.use("/api/health", createHealthRouter());
   app.use("/api/auth", createAuthRouter(jwtSecret));
+  app.use("/api/push", createPushRouter(jwtSecret, { pushService }));
   app.use(
     "/api/matches",
     createMatchesRouter(jwtSecret, {

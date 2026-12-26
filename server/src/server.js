@@ -15,9 +15,12 @@ import { ChatRateLimit } from "./models/ChatRateLimit.js";
 import { InningsSummary } from "./models/InningsSummary.js";
 import { Match } from "./models/Match.js";
 import { Prediction } from "./models/Prediction.js";
+import { PushRateLimit } from "./models/PushRateLimit.js";
+import { PushSubscription } from "./models/PushSubscription.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
 import { User } from "./models/User.js";
 import { PredictionService } from "./predictions/predictionService.js";
+import { PushService } from "./push/pushService.js";
 import { RedisBus } from "./realtime/redisBus.js";
 import { MatchSimulator } from "./simulator/matchSimulator.js";
 import { attachWebSocketServer } from "./ws/wsServer.js";
@@ -37,6 +40,8 @@ async function startServer() {
     AskRateLimit.init(),
     AiQuotaUsage.init(),
     InningsSummary.init(),
+    PushSubscription.init(),
+    PushRateLimit.init(),
   ]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
@@ -67,6 +72,14 @@ async function startServer() {
   summaryService.attach();
   await summaryService.recoverMissingSummaries();
 
+  const pushService = new PushService({
+    simulator,
+    vapidPublicKey: env.VAPID_PUBLIC_KEY,
+    vapidPrivateKey: env.VAPID_PRIVATE_KEY,
+    vapidSubject: env.VAPID_SUBJECT,
+  });
+  pushService.attach();
+
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     simulator,
@@ -74,6 +87,7 @@ async function startServer() {
     chatService,
     askService,
     summaryService,
+    pushService,
     corsOrigins: env.CORS_ORIGINS,
   });
   const server = http.createServer(app);
@@ -98,6 +112,8 @@ async function startServer() {
 
   const shutdown = async () => {
     await simulator.stop();
+    pushService.detach();
+    await pushService.flush();
     commentaryService.detach();
     await commentaryService.flush();
     summaryService.detach();

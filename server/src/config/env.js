@@ -56,6 +56,21 @@ const envSchema = z.object({
     .trim()
     .optional()
     .transform((value) => (value ? value : undefined)),
+  VAPID_PUBLIC_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value ? value : undefined)),
+  VAPID_PRIVATE_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value ? value : undefined)),
+  VAPID_SUBJECT: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value ? value : "mailto:admin@krikbuzz.live")),
 });
 
 export function validateEnv(source = process.env) {

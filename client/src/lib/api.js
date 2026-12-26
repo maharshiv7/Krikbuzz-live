@@ -134,3 +134,24 @@ export function simulateBall(matchId, token, onUnauthorized) {
     onUnauthorized,
   });
 }
+
+export function fetchVapidPublicKey() {
+  return apiRequest("/api/push/vapid-public-key");
+}
+
+export function subscribeWicketAlerts({ subscription, matchId = "demo" }, token = null, onUnauthorized = null) {
+  return apiRequest("/api/push/subscribe", {
+    method: "POST",
+    body: { subscription, matchId },
+    token,
+    onUnauthorized,
+  });
+}
+
+export function unsubscribeWicketAlerts({ endpoint }, token = null) {
+  return apiRequest("/api/push/subscribe", {
+    method: "DELETE",
+    body: { endpoint },
+    token,
+  });
+}

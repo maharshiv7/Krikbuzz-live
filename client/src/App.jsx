@@ -10,6 +10,7 @@ import { PlayingXiPanel } from "./components/PlayingXiPanel.jsx";
 import { PredictionPanel } from "./components/PredictionPanel.jsx";
 import { ScoreboardCard } from "./components/ScoreboardCard.jsx";
 import { ScorecardPanel } from "./components/ScorecardPanel.jsx";
+import { WicketAlertsButton } from "./components/WicketAlertsButton.jsx";
 import {
   askMatch,
   fetchBalls,
@@ -20,6 +21,7 @@ import {
   placePrediction,
   postChatMessage,
   simulateBall,
+  subscribeWicketAlerts,
 } from "./lib/api.js";
 import {
   clearSession,
@@ -44,6 +46,11 @@ import {
   saveOfflineMatches,
   saveOfflineMatchSnapshot,
 } from "./lib/offlineCache.js";
+import {
+  disableWicketPush,
+  enableWicketPush,
+  getExistingPushSubscription,
+} from "./lib/pushNotifications.js";
 import { useMatchSocket } from "./lib/useMatchSocket.js";
 
 const TABS = ["live", "scorecard", "commentary", "playing-xi", "leaderboard"];
@@ -149,6 +156,10 @@ export default function App() {
   const [homeSavedAt, setHomeSavedAt] = useState(null);
   const [showingOfflineCache, setShowingOfflineCache] = useState(false);
 
+  const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState(false);
+  const [wicketAlertsBusy, setWicketAlertsBusy] = useState(false);
+  const [wicketAlertsNotice, setWicketAlertsNotice] = useState("");
+
   const lastSeqRef = useRef(0);
   const matchRef = useRef(null);
   matchRef.current = match;
@@ -158,6 +169,16 @@ export default function App() {
 
   useEffect(() => {
     purgeRemovedMatchCaches();
+    // Passive subscription check only (never calls requestPermission on mount).
+    let active = true;
+    getExistingPushSubscription().then((sub) => {
+      if (active && sub) {
+        setWicketAlertsEnabled(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -762,9 +783,29 @@ export default function App() {
     setChatError("");
     setSimulateError("");
     setAskError("");
+
+    getExistingPushSubscription().then((sub) => {
+      if (sub) {
+        const json = typeof sub.toJSON === "function" ? sub.toJSON() : {};
+        subscribeWicketAlerts(
+          {
+            subscription: {
+              endpoint: sub.endpoint,
+              keys: {
+                p256dh: json.keys?.p256dh || "",
+                auth: json.keys?.auth || "",
+              },
+            },
+            matchId: ALLOWED_MATCH_ID,
+          },
+          result.token
+        ).catch(() => {});
+      }
+    });
   }, []);
 
   function handleLogout() {
+    const activeToken = token;
     clearSession();
     setToken(null);
     setUser(null);
@@ -773,6 +814,34 @@ export default function App() {
     setChatError("");
     setSimulateError("");
     setAskError("");
+    setWicketAlertsEnabled(false);
+    setWicketAlertsNotice("");
+    void disableWicketPush({ token: activeToken });
+  }
+
+  async function handleToggleWicketAlerts() {
+    if (wicketAlertsBusy || isOffline) {
+      return;
+    }
+    setWicketAlertsBusy(true);
+    setWicketAlertsNotice("");
+    try {
+      if (wicketAlertsEnabled) {
+        await disableWicketPush({ token });
+        setWicketAlertsEnabled(false);
+      } else {
+        await enableWicketPush({
+          matchId: activeMatchId || ALLOWED_MATCH_ID,
+          token,
+          onUnauthorized: handleSessionExpired,
+        });
+        setWicketAlertsEnabled(true);
+      }
+    } catch (err) {
+      setWicketAlertsNotice(err?.message || "Could not update wicket alerts");
+    } finally {
+      setWicketAlertsBusy(false);
+    }
   }
 
   async function handlePredict(target, bucket) {
@@ -1203,31 +1272,40 @@ export default function App() {
                     </p>
                   </div>
 
-                  <p
-                    aria-live="polite"
-                    aria-label="Connection status"
-                    className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-slate-700 uppercase"
-                  >
-                    <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
-                      {!isCompletedMatch && wsStatus === "live" && (
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      )}
-                      <span
-                        className={`relative inline-block h-2 w-2 rounded-full ${
-                          isCompletedMatch
-                            ? "bg-slate-500"
-                            : wsStatus === "live"
-                              ? "bg-emerald-600"
-                              : wsStatus === "offline"
-                                ? "bg-rose-600"
-                                : wsStatus === "reconnecting"
-                                  ? "bg-amber-500 animate-pulse"
-                                  : "bg-slate-500"
-                        }`}
-                      />
-                    </span>
-                    {statusLabel}
-                  </p>
+                  <div className="flex flex-col items-end gap-2">
+                    <p
+                      aria-live="polite"
+                      aria-label="Connection status"
+                      className="inline-flex items-center gap-2 text-xs font-bold tracking-wider text-slate-700 uppercase"
+                    >
+                      <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
+                        {!isCompletedMatch && wsStatus === "live" && (
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        )}
+                        <span
+                          className={`relative inline-block h-2 w-2 rounded-full ${
+                            isCompletedMatch
+                              ? "bg-slate-500"
+                              : wsStatus === "live"
+                                ? "bg-emerald-600"
+                                : wsStatus === "offline"
+                                  ? "bg-rose-600"
+                                  : wsStatus === "reconnecting"
+                                    ? "bg-amber-500 animate-pulse"
+                                    : "bg-slate-500"
+                          }`}
+                        />
+                      </span>
+                      {statusLabel}
+                    </p>
+                    <WicketAlertsButton
+                      enabled={wicketAlertsEnabled}
+                      busy={wicketAlertsBusy}
+                      offline={isOffline}
+                      notice={wicketAlertsNotice}
+                      onToggle={handleToggleWicketAlerts}
+                    />
+                  </div>
                 </div>
 
                 <nav

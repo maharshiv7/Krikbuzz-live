@@ -119,6 +119,10 @@ const ballSchema = new mongoose.Schema(
       enum: ["ai", "template", null],
       default: null,
     },
+    wicketPushSent: {
+      type: Boolean,
+      default: false,
+    },
     timestamp: {
       type: Date,
       default: Date.now,

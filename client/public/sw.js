@@ -103,3 +103,58 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = {
+      title: "WICKET!",
+      body: event.data ? event.data.text() : "A wicket just fell.",
+    };
+  }
+
+  const title = payload.title || "WICKET! Krikbuzz Live";
+  const options = {
+    body: payload.body || "Tap to open the live match.",
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: payload.tag || "wicket-alert",
+    renotify: true,
+    data: {
+      url: payload.url || "/matches/demo",
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const rawUrl = event.notification.data?.url || "/matches/demo";
+  const targetUrl = new URL(rawUrl, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then(async (clientList) => {
+        for (const client of clientList) {
+          if (client.url.startsWith(self.location.origin) && "focus" in client) {
+            if ("navigate" in client && client.url !== targetUrl) {
+              try {
+                await client.navigate(targetUrl);
+              } catch {
+                // Focus existing window even if navigate is disallowed.
+              }
+            }
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return null;
+      })
+  );
+});
