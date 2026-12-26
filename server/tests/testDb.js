@@ -6,6 +6,7 @@ import { AskRateLimit } from "../src/models/AskRateLimit.js";
 import { Ball } from "../src/models/Ball.js";
 import { ChatMessage } from "../src/models/ChatMessage.js";
 import { ChatRateLimit } from "../src/models/ChatRateLimit.js";
+import { InningsSummary } from "../src/models/InningsSummary.js";
 import { Match } from "../src/models/Match.js";
 import { Prediction } from "../src/models/Prediction.js";
 import { SimulatorLock } from "../src/models/SimulatorLock.js";
@@ -64,6 +65,7 @@ export async function connectTestDb() {
     ChatRateLimit.init(),
     AskRateLimit.init(),
     AiQuotaUsage.init(),
+    InningsSummary.init(),
   ]);
   return { env, testDbName: mongoose.connection.name };
 }
@@ -85,6 +87,7 @@ export async function clearTestBalls() {
       ChatRateLimit.deleteMany({}),
       AskRateLimit.deleteMany({}),
       AiQuotaUsage.deleteMany({}),
+      InningsSummary.deleteMany({}),
     ]);
   }
 }

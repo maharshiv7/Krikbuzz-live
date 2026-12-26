@@ -35,6 +35,7 @@ export function createApp({
   predictionService = null,
   chatService = null,
   askService = null,
+  summaryService = null,
   corsOrigins = [],
 }) {
   if (!jwtSecret || typeof jwtSecret !== "string") {
@@ -56,6 +57,7 @@ export function createApp({
       predictionService,
       chatService,
       askService,
+      summaryService,
     })
   );
 

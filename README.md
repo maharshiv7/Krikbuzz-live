@@ -26,7 +26,8 @@ Real-time mobile-first cricket match centre with live WebSocket ball-by-ball upd
 |  - In-Memory Recent Ball Cache + WS Replay-Then-Live Hub          |
 |  - Prediction Scorer (over completion / innings end / recovery)   |
 |  - Chat Moderation & Rate Limiter (5 msgs / 10s atomic update)    |
-|  - AI Commentary & Ask Services (Groq primary, Gemini fallback)   |
+|  - AI Commentary, Ask & Innings Summaries (Groq / Gemini fallback)  |
+|  - Offline PWA Scorecard (Manifest, Icons & Cache-Busting SW)      |
 +----------------+--------------------------------+-----------------+
                  |                                |
                  v                                v
@@ -113,6 +114,10 @@ Optional / Integrations:
   - Untrusted fan text is checked first by `isRefusableQuestion()` (blocking prompt injections, future predictions, and unrelated/untracked topics like weather, toss, or external players).
   - The LLM only returns a fixed JSON intent from 9 allowed queries (`score`, `top_scorer`, `best_bowler`, `player_stats`, `fours`, `sixes`, `target`, `required_rate`, `last_over`) or `refuse`. It **never generates numbers or prose answers**.
   - Code loads the stored deliveries for the target match/innings from MongoDB, computes every figure deterministically, handles ties and empty states, and formats the response. Deterministic intent matching also handles common questions if the LLM fails, times out, or conservatively refuses.
+- **AI Innings Summary (`InningsSummaryService`):**
+  - Triggers asynchronously on the bowling instance after an innings ends (`all_out`, `overs_completed`, or `target_reached`) and enforces one summary per `(matchId, matchNumber, innings)` via a unique index, recovering missing summaries on restart.
+  - Code computes the final score and selects the 3 highlights (top batter, best bowler, biggest over) directly from stored balls; the LLM only phrases those 3 highlights.
+  - `validateInningsSummary()` rejects outputs with wrong numbers, wrong player names, or `!== 3` highlights, falling back to `buildTemplateInningsSummary()` (`source: "template"`), while `QuotaManager` continues reserving daily quota for moderation and Ask. Broadcasts over WebSocket as `type: "summary"` (no `seq`) and serves stored summaries on reconnect/refresh (`GET /api/matches/:id/summaries`).
 
 ## What Breaks First at 100,000 Fans
 
@@ -148,4 +153,4 @@ npm run build
 - **Free AI Quota & Template Commentary:** `QuotaManager` enforces a daily cap (`LLM_DAILY_LIMIT`) and reserves budget for chat moderation and Ask so live commentary cannot exhaust it. When free-tier Groq/Gemini rate limits are hit or daily commentary quota runs out, balls automatically use deterministic template commentary (`commentarySource: "template"`).
 - **LLM Moderation Timeout Budget:** Chat moderation enforces a ~1.5 s combined timeout across primary and fallback LLMs. If both time out or fail, word-list-clean messages are allowed (`source: "llm_fallback"`) and logged so chat remains responsive.
 - **Cold Starts on Free Hosting:** Render free instances spin down when idle, causing an initial 20–45 second wake-up delay on the first API request (explained in the UI loading banner).
-- **Single-Match Simulation & Optional Scope:** Only match `"demo"` actively simulates live balls; earlier completed matches (`demo-m1`, `demo-m2`, etc.) shown in Match Centre are read-only histories reconstructed from stored deliveries. Multi-instance Redis Pub/Sub (G1), AI innings 3-highlight summaries (G2), push notifications, offline PWA mode, and voice Ask are not implemented.
+- **Single-Match Simulation & Optional Scope:** Only match `"demo"` actively simulates live balls; earlier completed matches (`demo-m1`, `demo-m2`, etc.) shown in Match Centre are read-only histories reconstructed from stored deliveries. G2 (AI 3-highlight innings summaries) and Bonus Offline PWA Scorecard are implemented; multi-instance Redis Pub/Sub (G1), push notifications, and voice Ask are not implemented.

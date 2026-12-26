@@ -58,7 +58,7 @@ export class QuotaManager {
   }
 
   async consume(feature, { date = new Date() } = {}) {
-    if (!["moderation", "ask", "commentary"].includes(feature)) {
+    if (!["moderation", "ask", "commentary", "summary"].includes(feature)) {
       throw new Error(`Unknown quota feature: ${feature}`);
     }
 
@@ -88,7 +88,7 @@ export class QuotaManager {
     const currentTotal = { $ifNull: ["$total", 0] };
 
     let canIncrementExpr;
-    if (feature === "commentary") {
+    if (feature === "commentary" || feature === "summary") {
       canIncrementExpr = {
         $lt: [{ $add: [currentTotal, needMod, needAsk] }, dailyLimit],
       };
@@ -130,6 +130,7 @@ export class QuotaManager {
                 moderation: { $ifNull: ["$moderation", 0] },
                 ask: { $ifNull: ["$ask", 0] },
                 commentary: { $ifNull: ["$commentary", 0] },
+                summary: { $ifNull: ["$summary", 0] },
               },
             },
             {
@@ -166,6 +167,7 @@ export class QuotaManager {
                 moderation: docObj.moderation,
                 ask: docObj.ask,
                 commentary: docObj.commentary,
+                summary: docObj.summary ?? 0,
               }
             : null,
         };

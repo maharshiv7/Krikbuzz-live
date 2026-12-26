@@ -29,6 +29,7 @@ export function createMatchesRouter(
     predictionService = null,
     chatService = null,
     askService = null,
+    summaryService = null,
   } = {}
 ) {
   const router = Router();
@@ -182,6 +183,23 @@ export function createMatchesRouter(
     });
 
     return res.status(200).json(result);
+  });
+
+  router.get("/:id/summaries", async (req, res) => {
+    if (!simulator || !simulator.hasMatch(req.params.id)) {
+      throw new AppError(404, "Match not found");
+    }
+
+    if (!summaryService) {
+      return res.status(200).json({ summaries: [] });
+    }
+
+    const summaries = await summaryService.getSummariesForMatch(req.params.id);
+    if (summaries === null) {
+      throw new AppError(404, "Match not found");
+    }
+
+    return res.status(200).json({ summaries });
   });
 
   return router;

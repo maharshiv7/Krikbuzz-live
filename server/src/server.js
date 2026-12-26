@@ -1,6 +1,7 @@
 import http from "node:http";
 import { AskService } from "./ai/askService.js";
 import { CommentaryService } from "./ai/commentaryService.js";
+import { InningsSummaryService } from "./ai/inningsSummaryService.js";
 import { createApp } from "./app.js";
 import { connectDb, disconnectDb } from "./config/db.js";
 import { loadEnv } from "./config/env.js";
@@ -11,6 +12,7 @@ import { AskRateLimit } from "./models/AskRateLimit.js";
 import { Ball } from "./models/Ball.js";
 import { ChatMessage } from "./models/ChatMessage.js";
 import { ChatRateLimit } from "./models/ChatRateLimit.js";
+import { InningsSummary } from "./models/InningsSummary.js";
 import { Match } from "./models/Match.js";
 import { Prediction } from "./models/Prediction.js";
 import { SimulatorLock } from "./models/SimulatorLock.js";
@@ -33,6 +35,7 @@ async function startServer() {
     ChatRateLimit.init(),
     AskRateLimit.init(),
     AiQuotaUsage.init(),
+    InningsSummary.init(),
   ]);
   await seedAdmin({
     adminEmail: env.ADMIN_EMAIL,
@@ -55,12 +58,17 @@ async function startServer() {
   });
   commentaryService.attach();
 
+  const summaryService = new InningsSummaryService({ simulator });
+  summaryService.attach();
+  await summaryService.recoverMissingSummaries();
+
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     simulator,
     predictionService,
     chatService,
     askService,
+    summaryService,
     corsOrigins: env.CORS_ORIGINS,
   });
   const server = http.createServer(app);
@@ -70,6 +78,7 @@ async function startServer() {
     predictionService,
     chatService,
     commentaryService,
+    summaryService,
   });
 
   server.listen(env.PORT, () => {
@@ -81,6 +90,8 @@ async function startServer() {
     await simulator.stop();
     commentaryService.detach();
     await commentaryService.flush();
+    summaryService.detach();
+    await summaryService.flush();
     predictionService.detach();
     await predictionService.flush();
     await wsHub.close();

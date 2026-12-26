@@ -1301,4 +1301,78 @@ describe("App live ball feed, scoreboard sync, and Live status", () => {
 
     onLineSpy.mockRestore();
   });
+
+  it("renders AI/template innings summary card with 3 highlights from WS and refresh without blocking live score", async () => {
+    const summaryItem = {
+      type: "summary",
+      id: "sum-1",
+      matchId: "demo",
+      matchNumber: 1,
+      innings: 1,
+      battingTeam: "Mumbai Mavericks",
+      bowlingTeam: "Bengaluru Blaze",
+      endReason: "all_out",
+      headline: "Mumbai Mavericks all out for 120 (16.2 ov)",
+      highlights: [
+        "Aarav Kulkarni top-scored with 48 off 31 balls.",
+        "Samarth Hegde claimed 3/22 in 4.0 overs.",
+        "Biggest push came in Over 12 (18 runs).",
+      ],
+      source: "ai",
+      createdAt: "2026-12-26T10:15:00.000Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => {
+        if (url.includes("/api/matches/demo/summaries")) {
+          return { ok: true, json: async () => ({ summaries: [summaryItem] }) };
+        }
+        if (url.includes("/api/matches/demo/balls")) {
+          return { ok: true, json: async () => ({ balls: makeInitialBalls() }) };
+        }
+        if (url.includes("/api/matches/demo/leaderboard")) {
+          return { ok: true, json: async () => ({ leaderboard: [] }) };
+        }
+        if (url.includes("/api/matches/demo/chat")) {
+          return { ok: true, json: async () => ({ messages: [] }) };
+        }
+        if (url.includes("/api/matches")) {
+          return { ok: true, json: async () => ({ matches: [makeInitialMatch()] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "Not found" }) };
+      })
+    );
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Live scoreboard stays intact while stored summary renders with 3 highlights.
+    expect(screen.getByLabelText("Live scoreboard")).toHaveTextContent("12/1");
+    const summarySection = screen.getByLabelText("Innings summary");
+    expect(summarySection).toHaveTextContent("AI summary");
+    expect(summarySection).toHaveTextContent("Mumbai Mavericks all out for 120 (16.2 ov)");
+    expect(within(summarySection).getAllByRole("listitem")).toHaveLength(3);
+
+    // Sending duplicate WS summary id does not duplicate the card; a new innings summary appends cleanly.
+    const activeWs = MockWebSocket.instances.at(-1);
+    act(() => {
+      activeWs.open();
+      activeWs.emitMessage(summaryItem);
+      activeWs.emitMessage({
+        ...summaryItem,
+        id: "sum-2",
+        innings: 2,
+        endReason: "target_reached",
+        headline: "Bengaluru Blaze chased 121, finishing 122/4 (15.1 ov)",
+        source: "template",
+      });
+    });
+
+    expect(within(summarySection).getAllByRole("article")).toHaveLength(2);
+    expect(summarySection).toHaveTextContent("Template summary");
+  });
 });

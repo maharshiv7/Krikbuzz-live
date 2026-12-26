@@ -41,6 +41,7 @@ export function attachWebSocketServer({
   predictionService = null,
   chatService = null,
   commentaryService = null,
+  summaryService = null,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   maxBufferedBytes = DEFAULT_MAX_BUFFERED_BYTES,
   maxBufferedBalls = DEFAULT_MAX_BUFFERED_BALLS,
@@ -235,6 +236,46 @@ export function attachWebSocketServer({
     }
   }
 
+  function handleSummary(summaryEvent) {
+    if (clients.size === 0 || !summaryEvent?.matchId) {
+      return;
+    }
+
+    const payload = JSON.stringify({
+      type: "summary",
+      id: summaryEvent.id,
+      matchId: summaryEvent.matchId,
+      matchNumber: summaryEvent.matchNumber,
+      innings: summaryEvent.innings,
+      battingTeam: summaryEvent.battingTeam,
+      bowlingTeam: summaryEvent.bowlingTeam,
+      endReason: summaryEvent.endReason,
+      scorecard: summaryEvent.scorecard,
+      headline: summaryEvent.headline,
+      highlights: summaryEvent.highlights,
+      source: summaryEvent.source,
+      createdAt: summaryEvent.createdAt,
+    });
+
+    for (const client of Array.from(clients)) {
+      if (client.closed || client.matchId !== summaryEvent.matchId) {
+        continue;
+      }
+      if (!client.summaryReady) {
+        if (client.summaryBuffer.length < 20) {
+          client.summaryBuffer.push(summaryEvent);
+        }
+        continue;
+      }
+      if (client.sentSummaryIds.has(summaryEvent.id)) {
+        continue;
+      }
+      if (sendNonBallPayload(client, payload)) {
+        client.sentSummaryIds.add(summaryEvent.id);
+      }
+    }
+  }
+
   async function handleConnection(ws, req) {
     let url;
     try {
@@ -267,10 +308,13 @@ export function attachWebSocketServer({
       isAlive: true,
       ready: false,
       chatReady: !chatService,
+      summaryReady: !summaryService,
       closed: false,
       buffer: [],
       chatBuffer: [],
       sentChatIds: new Set(),
+      summaryBuffer: [],
+      sentSummaryIds: new Set(),
       lastSentSeq: 0,
     };
 
@@ -392,6 +436,32 @@ export function attachWebSocketServer({
         client.chatBuffer = [];
         client.chatReady = true;
       }
+
+      if (summaryService && !client.closed && ws.readyState === WebSocket.OPEN) {
+        const storedSummaries = await summaryService.getSummariesForMatch(matchId);
+        if (client.closed || ws.readyState !== WebSocket.OPEN) {
+          removeClient(client);
+          return;
+        }
+        if (Array.isArray(storedSummaries)) {
+          for (const sum of [...storedSummaries].reverse()) {
+            if (client.closed) return;
+            if (client.sentSummaryIds.has(sum.id)) continue;
+            if (sendNonBallPayload(client, JSON.stringify(sum))) {
+              client.sentSummaryIds.add(sum.id);
+            }
+          }
+        }
+        for (const bufferedSummary of client.summaryBuffer) {
+          if (client.closed) return;
+          if (client.sentSummaryIds.has(bufferedSummary.id)) continue;
+          if (sendNonBallPayload(client, JSON.stringify(bufferedSummary))) {
+            client.sentSummaryIds.add(bufferedSummary.id);
+          }
+        }
+        client.summaryBuffer = [];
+        client.summaryReady = true;
+      }
     } catch (error) {
       logger.error("WebSocket replay failed:", error?.message || error);
       removeClient(client, { closeCode: 1011, closeReason: "Replay failed" });
@@ -451,6 +521,9 @@ export function attachWebSocketServer({
   if (commentaryService) {
     commentaryService.on("commentary", handleCommentary);
   }
+  if (summaryService) {
+    summaryService.on("summary", handleSummary);
+  }
 
   function close() {
     clearInterval(pingTimer);
@@ -464,6 +537,9 @@ export function attachWebSocketServer({
     }
     if (commentaryService) {
       commentaryService.off("commentary", handleCommentary);
+    }
+    if (summaryService) {
+      summaryService.off("summary", handleSummary);
     }
 
     for (const client of Array.from(clients)) {

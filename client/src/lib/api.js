@@ -82,6 +82,10 @@ export function fetchChatMessages(matchId) {
   return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`);
 }
 
+export function fetchSummaries(matchId) {
+  return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/summaries`);
+}
+
 export function postChatMessage(matchId, { text }, token, onUnauthorized) {
   return apiRequest(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
     method: "POST",

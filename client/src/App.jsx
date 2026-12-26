@@ -4,6 +4,7 @@ import { AuthModal } from "./components/AuthModal.jsx";
 import { BallFeed } from "./components/BallFeed.jsx";
 import { ChatPanel } from "./components/ChatPanel.jsx";
 import { HomePage } from "./components/HomePage.jsx";
+import { InningsSummaryCard } from "./components/InningsSummaryCard.jsx";
 import { LeaderboardPanel } from "./components/LeaderboardPanel.jsx";
 import { PlayingXiPanel } from "./components/PlayingXiPanel.jsx";
 import { PredictionPanel } from "./components/PredictionPanel.jsx";
@@ -15,6 +16,7 @@ import {
   fetchChatMessages,
   fetchLeaderboard,
   fetchMatches,
+  fetchSummaries,
   placePrediction,
   postChatMessage,
   simulateBall,
@@ -124,6 +126,7 @@ export default function App() {
   const [askAnswer, setAskAnswer] = useState("");
   const [askingMatch, setAskingMatch] = useState(false);
   const [askError, setAskError] = useState("");
+  const [summaries, setSummaries] = useState([]);
 
   const [activeTab, setActiveTab] = useState("live");
   const [predictionsByKey, setPredictionsByKey] = useState(() =>
@@ -302,6 +305,7 @@ export default function App() {
     setPredictionError("");
     setSimulateError("");
     setChatError("");
+    setSummaries([]);
     setActiveTab("live");
 
     const applyOfflineFallback = (fallbackErr = null) => {
@@ -356,6 +360,14 @@ export default function App() {
         lbPromise,
         chatPromise,
       ]);
+
+      fetchSummaries(activeMatchId)
+        .then((summariesRes) => {
+          if (Array.isArray(summariesRes?.summaries)) {
+            setSummaries(summariesRes.summaries);
+          }
+        })
+        .catch(() => {});
 
       saveOfflineMatches(matchesData.matches || []);
 
@@ -477,6 +489,24 @@ export default function App() {
     dispatchMatch({ type: "APPLY_COMMENTARY", payload: commentaryMsg });
   }, []);
 
+  const handleSummary = useCallback((summaryMsg) => {
+    if (!summaryMsg?.id && !summaryMsg?.innings) {
+      return;
+    }
+    setSummaries((prev) => {
+      if (
+        prev.some(
+          (s) =>
+            (summaryMsg.id && s.id === summaryMsg.id) ||
+            (s.matchNumber === summaryMsg.matchNumber && s.innings === summaryMsg.innings)
+        )
+      ) {
+        return prev;
+      }
+      return [summaryMsg, ...prev].slice(0, 6);
+    });
+  }, []);
+
   useEffect(() => {
     if (
       route.view === "match" &&
@@ -501,10 +531,29 @@ export default function App() {
     const since = lastSeqRef.current ?? 0;
     const task = (async () => {
       try {
-        const [matchesRes, missedBallsRes] = await Promise.all([
+        const [matchesRes, missedBallsRes, summariesRes] = await Promise.all([
           fetchMatches().catch(() => null),
           fetchBalls(activeMatchId, since).catch(() => null),
+          fetchSummaries(activeMatchId).catch(() => null),
         ]);
+
+        if (Array.isArray(summariesRes?.summaries)) {
+          setSummaries((prev) => {
+            const merged = [...summariesRes.summaries];
+            for (const s of prev) {
+              if (
+                !merged.some(
+                  (m) =>
+                    m.id === s.id ||
+                    (m.matchNumber === s.matchNumber && m.innings === s.innings)
+                )
+              ) {
+                merged.push(s);
+              }
+            }
+            return merged.slice(0, 6);
+          });
+        }
 
         if (matchesRes?.matches) {
           saveOfflineMatches(matchesRes.matches);
@@ -629,6 +678,7 @@ export default function App() {
     }, []),
     onChat: handleChatMessage,
     onCommentary: handleCommentary,
+    onSummary: handleSummary,
     onReconnect: handleReconnect,
   });
 
@@ -643,6 +693,15 @@ export default function App() {
     () => buildScorecardFromBalls(inningsBalls, match),
     [inningsBalls, match]
   );
+
+  const activeMatchSummaries = useMemo(() => {
+    if (!match?.matchNumber) {
+      return [];
+    }
+    return summaries
+      .filter((s) => s.matchNumber === match.matchNumber)
+      .sort((a, b) => b.innings - a.innings);
+  }, [summaries, match?.matchNumber]);
 
   const handleCloseAuth = useCallback(() => {
     setAuthModalOpen(false);
@@ -1122,6 +1181,8 @@ export default function App() {
                       simulating={simulating}
                       simulateError={simulateError}
                     />
+
+                    <InningsSummaryCard summaries={activeMatchSummaries} />
 
                     <section
                       id="match-details"

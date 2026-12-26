@@ -12,6 +12,7 @@ export function useMatchSocket({
   onLeaderboard,
   onChat,
   onCommentary,
+  onSummary,
   onReconnect,
   staleTimeoutMs = LIVE_STALE_TIMEOUT_MS,
 }) {
@@ -24,11 +25,13 @@ export function useMatchSocket({
   const onLeaderboardRef = useRef(onLeaderboard);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
+  const onSummaryRef = useRef(onSummary);
   const onReconnectRef = useRef(onReconnect);
   onBallRef.current = onBall;
   onLeaderboardRef.current = onLeaderboard;
   onChatRef.current = onChat;
   onCommentaryRef.current = onCommentary;
+  onSummaryRef.current = onSummary;
   onReconnectRef.current = onReconnect;
 
   useEffect(() => {
@@ -173,6 +176,8 @@ export function useMatchSocket({
             onChatRef.current?.(msg);
           } else if (msg?.type === "commentary") {
             onCommentaryRef.current?.(msg);
+          } else if (msg?.type === "summary") {
+            onSummaryRef.current?.(msg);
           }
         } catch {
           // ignore malformed messages

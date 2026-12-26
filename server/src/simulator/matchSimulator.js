@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Ball, toPublicBall } from "../models/Ball.js";
+import { InningsSummary } from "../models/InningsSummary.js";
 import { Match } from "../models/Match.js";
 import { SimulatorLock } from "../models/SimulatorLock.js";
 import { AppError } from "../utils/AppError.js";
@@ -826,6 +827,7 @@ export class MatchSimulator extends EventEmitter {
       const [result] = await Promise.all([
         this._ballModel.deleteMany(filter),
         this._matchModel ? this._matchModel.deleteMany(filter) : Promise.resolve(),
+        InningsSummary ? InningsSummary.deleteMany(filter) : Promise.resolve(),
       ]);
       this._completedMatches = this._completedMatches.filter(
         (m) => m.matchNumber >= minKeepMatch
