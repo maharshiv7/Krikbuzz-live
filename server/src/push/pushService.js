@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { Ball } from "../models/Ball.js";
 import { PushRateLimit } from "../models/PushRateLimit.js";
 import { PushSubscription } from "../models/PushSubscription.js";
